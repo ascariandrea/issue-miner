@@ -77,6 +77,15 @@ const pollUntil = (t, state, label, timeoutMs = 180_000) => waitFor(() => {
   if (lc.state !== 'release-monitoring') poll(t);
   return null;
 }, timeoutMs, label, () => stateDump(t.state));
+// Poll until check `n` of `stage` has run and its session is gone. One poll may find the check
+// not due yet: the fake deploy's finishedAt (whole seconds) can sit a moment after the poll's now.
+const pollToCheck = (t, stage, n, label) => waitFor(() => {
+  const lc = t.lifecycle();
+  const done = lc.release?.checks?.length ?? 0;
+  if (lc.state === 'release-waiting' && lc.release?.stage === stage && done === n && idle(t)) return lc;
+  if (lc.state === 'release-waiting' && idle(t) && !(lc.release?.stage === stage && done >= n)) poll(t);
+  return null;
+}, 90_000, label, () => stateDump(t.state));
 const at = (t, state, stage, label) => waitFor(() => {
   const lc = t.lifecycle();
   return lc.state === state && (!stage || lc.release?.stage === stage) && idle(t) ? lc : null;
@@ -84,8 +93,7 @@ const at = (t, state, stage, label) => waitFor(() => {
 
 test('merged → staging deploy and checks → release tag → production deploy and checks → released', async () => {
   const t = await mergedAndTracked();
-  poll(t); // staging deployed → check 1
-  await afterCheck(t, 'staging', 1, 'staging check 1');
+  await pollToCheck(t, 'staging', 1, 'staging check 1'); // staging deployed → check 1
   assert.equal(t.lifecycle().release.checks.length, 1);
   assert.equal(t.lifecycle().release.deploy.sha, 'm3rg3');
   poll(t); // check 2 → staging done, waiting for a release
@@ -94,8 +102,7 @@ test('merged → staging deploy and checks → release tag → production deploy
   poll(t); // no release yet
   assert.equal(t.lifecycle().release.phase, 'tag');
   t.env.FAKE_RELEASED = '1';
-  poll(t); // v1.0.0 contains it, production deployed → check 1
-  lc = await afterCheck(t, 'production', 1, 'production check 1');
+  lc = await pollToCheck(t, 'production', 1, 'production check 1'); // v1.0.0 contains it, production deployed → check 1
   assert.equal(lc.release.tag, 'v1.0.0');
   assert.equal(lc.release.deploy.sha, 't4g');
   poll(t);
@@ -113,8 +120,7 @@ test('merged → staging deploy and checks → release tag → production deploy
 
 test('a monitoring check held past its window (usage gate, no watch) is skipped; one still in its window runs', async () => {
   const t = await mergedAndTracked();
-  poll(t); // staging deployed → check 1
-  await afterCheck(t, 'staging', 1, 'staging check 1');
+  await pollToCheck(t, 'staging', 1, 'staging check 1'); // staging deployed → check 1
   // Check 2 was due, but the usage gate held it and nothing relaunched it.
   const hold = (finishedAt) => {
     const file = join(t.state, 'lifecycle.json');
@@ -133,8 +139,7 @@ test('a monitoring check held past its window (usage gate, no watch) is skipped;
 
   // Hours late: checking now would read the wrong logs → the stage passes, checks skipped.
   const again = await mergedAndTracked();
-  poll(again);
-  await afterCheck(again, 'staging', 1, 'staging check 1');
+  await pollToCheck(again, 'staging', 1, 'staging check 1');
   const file = join(again.state, 'lifecycle.json');
   const all = JSON.parse(readFileSync(file, 'utf8'));
   Object.assign(all['ENG-1'], { state: 'release-monitoring', awaitingSlot: true });

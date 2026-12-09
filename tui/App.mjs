@@ -386,7 +386,7 @@ export function App() {
       bgRunning.current.add(name);
       setBgJobs((j) => ({ ...j, [name]: label }));
     } else setBusy(label);
-    const child = spawn(process.execPath, [CLI, ...args], { env: process.env });
+    const child = spawn(process.execPath, [CLI, ...args], { env: { ...process.env, ISSUE_MINER_VIA: `the TUI (${args.join(' ')})` } });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
