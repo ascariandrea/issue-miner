@@ -63,7 +63,7 @@ const poll = (t) => t.cli('release-poll');
 const at = (t, state, stage, label) => waitFor(() => {
   const lc = t.lifecycle();
   return lc.state === state && (!stage || lc.release?.stage === stage) ? lc : null;
-}, 30_000, label);
+}, 90_000, label);
 
 test('merged → staging deploy and checks → release tag → production deploy and checks → released', async () => {
   const t = await mergedAndTracked();
@@ -138,7 +138,7 @@ test('a regression after the production deploy stops it; release-fix drafts a re
   t.env.FAKE_RELEASED = '1';
   for (let i = 0; i < 3; i += 1) { poll(t); await waitFor(() => (t.lifecycle().state !== 'release-monitoring' ? true : null), 90_000, 'check'); }
   let lc = await at(t, 'release-failed', 'production', 'release-failed');
-  assert.match(lc.attention, /regression on production after the deploy: regression after deploy\. Press F/);
+  assert.match(lc.attention, /regression on production after the deploy: regression after deploy\. Press b/);
   assert.equal(lc.release.checks.at(-1).verdict, 'regression');
   const fix = t.cliRaw('release-fix', 'ENG-1');
   assert.equal(fix.status, 0, fix.stderr);

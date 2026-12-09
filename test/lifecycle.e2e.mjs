@@ -160,10 +160,12 @@ for (const [verdict, expected] of [['already-done', 'done'], ['on-hold', 'on-hol
 }
 
 test('watch --only drives one issue, ignores the rest, and exits when it lands', async () => {
-  const t = setup({ triage: 'already-done', extraQueued: ['ENG-2'] });
+  // The triage takes 3 s: an instant one can finish before the watch window opens, and the
+  // session summary (that window only) would be empty.
+  const t = setup({ triage: 'already-done', extraQueued: ['ENG-2'], extraEnv: { FAKE_AGENT_DELAY_S: '3' } });
   t.cli('start', 'ENG-1');
   const res = spawnSync('node', [BIN, 'watch', '--only', 'eng-1', '--interval', '2', '--no-notify'], {
-    cwd: PKG, env: t.env, encoding: 'utf8', timeout: 60_000,
+    cwd: PKG, env: t.env, encoding: 'utf8', timeout: 90_000,
   });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /only=ENG-1/);

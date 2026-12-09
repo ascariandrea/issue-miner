@@ -72,6 +72,8 @@ export function setup({ planGate = false, crashOn = '', provision = false, triag
 p="$1"
 stage=$(printf '%s\\n' "$p" | grep -m1 '^STAGE:')
 echo "$stage" >> "${stages}"
+# FAKE_AGENT_DELAY_S: every session takes this long (a test that must see it running).
+[ -n "$FAKE_AGENT_DELAY_S" ] && sleep "$FAKE_AGENT_DELAY_S"
 [ -n "$FAKE_AGENT_CRASH_ON" ] && case "$stage" in *"$FAKE_AGENT_CRASH_ON"*) exit 1 ;; esac
 # FAKE_AGENT_LIMIT_ON: that stage stops on the Claude plan limit, like claude -p does (result line, exit 1).
 [ -n "$FAKE_AGENT_LIMIT_ON" ] && case "$stage" in *"$FAKE_AGENT_LIMIT_ON"*)
@@ -272,6 +274,15 @@ echo "scenario 1: $v"`);
     ...process.env,
     PATH: `${tools}:${process.env.PATH}`,
     LINEAR_API_KEY: 'test',
+    // Never the developer's .env (its real LINEAR_API_KEY would win over 'test').
+    ISSUE_MINER_DOTENV: '0',
+    // Nor the developer's live Claude usage (claude-statusbar's cache): the usage gate would hold sessions.
+    ISSUE_MINER_STATUSBAR_CACHE: join(root, 'no-statusbar-cache'),
+    // Commits made by issue-miner itself (rebases) need an identity; CI runners have none.
+    GIT_AUTHOR_NAME: 'issue-miner test', GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'issue-miner test', GIT_COMMITTER_EMAIL: 'test@example.com',
+    // Like a CI runner: none of the developer's git settings (identity, signing, hooks).
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
     ISSUE_MINER_CONFIG: config,
     ISSUE_MINER_STATE_DIR: state,
     ISSUE_MINER_WORKSPACE_ROOT: workspace,
