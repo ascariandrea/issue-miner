@@ -60,6 +60,14 @@ async function mergedAndTracked(extraEnv = {}) {
 }
 
 const poll = (t) => t.cli('release-poll');
+// Poll (as the TUI does every few minutes) until the issue reaches `state`, never while a check
+// session runs: a fixed number of polls misses a step on a slow machine.
+const pollUntil = (t, state, label, timeoutMs = 180_000) => waitFor(() => {
+  const lc = t.lifecycle();
+  if (lc.state === state) return lc;
+  if (lc.state !== 'release-monitoring') poll(t);
+  return null;
+}, timeoutMs, label);
 const at = (t, state, stage, label) => waitFor(() => {
   const lc = t.lifecycle();
   return lc.state === state && (!stage || lc.release?.stage === stage) ? lc : null;
@@ -136,7 +144,7 @@ test('a monitoring check held past its window (usage gate, no watch) is skipped;
 test('a regression after the production deploy stops it; release-fix drafts a revert PR in a fresh worktree', async () => {
   const t = await mergedAndTracked({ FAKE_RELEASE_VERDICT: 'regression@production' });
   t.env.FAKE_RELEASED = '1';
-  for (let i = 0; i < 3; i += 1) { poll(t); await waitFor(() => (t.lifecycle().state !== 'release-monitoring' ? true : null), 90_000, 'check'); }
+  await pollUntil(t, 'release-failed', 'release-failed');
   let lc = await at(t, 'release-failed', 'production', 'release-failed');
   assert.match(lc.attention, /regression on production after the deploy: regression after deploy\. Press b/);
   assert.equal(lc.release.checks.at(-1).verdict, 'regression');
