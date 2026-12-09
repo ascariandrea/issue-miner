@@ -1,0 +1,160 @@
+{
+  "workspaceRoot": "~/code",
+  "teamKey": "ENG",
+  "labelMap": {
+    "api": "services/api",
+    "web": "apps/web",
+    "monorepo": "."
+  },
+  "fallbackDir": null,
+  "allowedStateTypes": [
+    "unstarted"
+  ],
+  "excludedStateNames": [
+    "In Review",
+    "Done"
+  ],
+  "maxConcurrent": 2,
+  "maxFixRounds": 2,
+  "checks": {
+    "commands": {
+      "*": ["npm run lint", "npm run typecheck"]
+    }
+  },
+  "review": {
+    "generatedPaths": ["**/__generated__/**"],
+    "botAuthors": ["my-docs-bot"],
+    "fixNits": true
+  },
+  "terminalApp": "headless",
+  "defaultAgent": "claude",
+  "agents": {
+    "claude": {
+      "bin": "claude",
+      "args": [],
+      "headlessArgs": [
+        "-p",
+        "--permission-mode",
+        "auto",
+        "--settings",
+        "${PKG_ROOT}/agent-settings.json",
+        "--max-budget-usd",
+        "15",
+        "--output-format",
+        "stream-json",
+        "--verbose"
+      ],
+      "promptMode": "positional"
+    },
+    "opencode": {
+      "bin": "opencode",
+      "args": [
+        "run"
+      ],
+      "promptMode": "positional"
+    },
+    "aider": {
+      "bin": "aider",
+      "args": [
+        "--yes"
+      ],
+      "promptMode": "flag",
+      "promptFlag": "--message"
+    }
+  },
+  "stageAgents": {},
+  "merge": {
+    "enabled": false,
+    "approvers": [],
+    "method": "squash"
+  },
+  "usageGate": {
+    "enabled": true,
+    "fiveHour": 90,
+    "sevenDay": 95
+  },
+  "planGate": {
+    "enabled": false,
+    "approvalLabel": "agent:approved"
+  },
+  "qa": {
+    "enabled": false,
+    "budgetUsd": 20,
+    "maxQaRounds": 1,
+    "provisionEnv": false,
+    "report": {
+      "enabled": false
+    }
+  },
+  "worktrees": {
+    "enabled": true
+  },
+  "linearSync": {
+    "enabled": true,
+    "statusComment": false,
+    "stateMap": {
+      "planning": "In Progress",
+      "awaiting-approval": "In Progress",
+      "coding": "In Progress",
+      "opening-pr": "In Review",
+      "qa-briefing": "In Review",
+      "pr-open": "In Review",
+      "released": "Done",
+      "done": "Done"
+    }
+  },
+  "stacking": {
+    "enabled": false
+  },
+  "rebase": {
+    "enabled": false
+  },
+  "release": {
+    "enabled": false,
+    "checksAt": [0, 30],
+    "stages": [
+      { "name": "staging", "trigger": "merge", "deployJob": "deploy-staging" },
+      { "name": "production", "trigger": "release", "deployJob": "deploy-production" }
+    ]
+  },
+  "prReview": {
+    "enabled": false,
+    "repos": [],
+    "ignoreAuthors": [
+      "dependabot[bot]",
+      "renovate[bot]"
+    ],
+    "requireLabel": null,
+    "repoMap": {}
+  },
+  "hooks": {
+    "onExit": null,
+    "onMerged": null
+  },
+  "stageModels": {
+    "triaging": "sonnet",
+    "planning": "opus",
+    "coding": "opus",
+    "reviewing": "opus",
+    "re-reviewing": "opus",
+    "fixing": "opus",
+    "opening-pr": "sonnet",
+    "qa-briefing": "sonnet",
+    "qa-reporting": "sonnet",
+    "qa-fixing": "sonnet",
+    "pr-fixing": "sonnet"
+  },
+  "triage": {
+    "enabled": true,
+    "autoClose": true
+  },
+  "resumeStarted": {
+    "enabled": true,
+    "stateNames": [
+      "In Progress",
+      "In Review"
+    ],
+    "idleHours": 12,
+    "scanEveryMin": 60
+  }
+}

@@ -1,0 +1,6 @@
+.env
+state/
+node_modules/
+config.json
+.export-tests.log
+config.json.*

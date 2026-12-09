@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org) (0.x: minor versions may break).
+
+## [Unreleased]
+
+## [0.1.0]
+
+First public release.
+
+- Linear → coding-agent lifecycle: triage (is it already done?), optional plan gate, coding, self-review ↔ fix loop, draft PR, E2E QA ↔ fix loop, a final review at handoff, review-comment fixes.
+- One git worktree per issue; sessions run in the issue's repo with its `CLAUDE.md` / `AGENTS.md`, review checklists and skills. Lint / typecheck / test commands run before every review.
+- Scheduling: a queue in launch order that says why each issue waits (blockers, slots, busy or paused project, usage gate), fair slots, and stacked work: an issue blocked by an open, QA-checked PR starts on top of it.
+- Open PRs are kept mergeable: conflicts with the base branch are rebased (by issue-miner, or by a session when they need judgment) and pushed with `--force-with-lease`; stacked branches follow their parent.
+- Merge gate: approve a merge (pinned to the PR head) and `watch` merges once checks pass.
+- After the merge: follows the PR through its deploys (e.g. staging on merge, production on a release tag), runs post-deploy checks, flags regressions and drafts a revert or fix PR on request.
+- Pluggable QA adapters (`qa.adapter`) with the `command` adapter built in; QA is skipped when the PR head was already tested, or when the briefing judges the PR's own tests enough.
+- One-off `review <pr>` and `qa <pr>` jobs, with `--wait`, `--comment` and `--reply-to`.
+- Claude plan usage (5-hour and 7-day windows) in `watch`, `status` and the TUI, and a usage gate that holds new sessions near a limit.
+- Cost per issue, stage and session (`cost`).
+- Live activity feed, `logs`, `status`, `summary`, `reconcile`, `cleanup` and an Ink TUI (Queue / Active / Lifecycle / Jobs tabs, session timeline, `?` keys panel).
+- Linear state sync and an optional status comment, with retries on flaky connections.

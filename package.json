@@ -1,0 +1,65 @@
+{
+  "name": "issue-miner",
+  "version": "0.1.0",
+  "description": "Drive issues from your tracker to merged PRs with coding agents: poll Linear for assigned issues, route each to its repo, then code, self-review, open the PR, run E2E QA and fix what it finds — unattended.",
+  "license": "MIT",
+  "author": "Andrea Ascari",
+  "keywords": [
+    "linear",
+    "claude-code",
+    "coding-agent",
+    "automation",
+    "pull-requests",
+    "e2e",
+    "qa",
+    "cli"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "issue-miner": "./bin/issue-miner.js",
+    "issue-miner-tui": "./bin/issue-miner-tui.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "tui/",
+    "adapters/command/",
+    "agent-settings.json",
+    "config.example.json",
+    ".env.example",
+    "launchd.plist.template",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "poll": "node ./bin/issue-miner.js poll",
+    "watch": "node ./bin/issue-miner.js watch",
+    "list": "node ./bin/issue-miner.js list",
+    "start": "node ./bin/issue-miner.js start",
+    "reset": "node ./bin/issue-miner.js reset",
+    "debug": "node ./bin/issue-miner.js debug",
+    "route": "node ./bin/issue-miner.js route",
+    "active": "node ./bin/issue-miner.js active",
+    "done": "node ./bin/issue-miner.js done",
+    "lifecycle": "node ./bin/issue-miner.js lifecycle",
+    "tui": "node ./bin/issue-miner-tui.mjs",
+    "approve": "node ./bin/issue-miner.js approve",
+    "test": "node --test test/*.e2e.mjs test/*.test.mjs",
+    "dev": "node --watch ./bin/issue-miner-tui.mjs"
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^7.5.0",
+    "@linear/sdk": "^39.0.0",
+    "chalk": "^4.1.0",
+    "dotenv": "^16.4.5",
+    "htm": "^3.1.1",
+    "ink": "^5.2.1",
+    "ink-select-input": "^6.2.0",
+    "ink-spinner": "^5.0.0",
+    "ink-text-input": "^6.0.0",
+    "react": "^18.3.1"
+  }
+}

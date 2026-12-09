@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Include the command and the error text.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. config.json with …
+        2. issue-miner start ENG-1
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines of `issue-miner logs <ID>` or `state/events.jsonl`. Remove tokens, URLs and anything private.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      placeholder: issue-miner 0.1.0 · node 22 · claude 2.x · macOS 15
+    validations:
+      required: true
