@@ -4,6 +4,7 @@ import { loadConfig } from '../lib/config.js';
 import { cmdReview, cmdQaJob, cmdQaComment, cmdJobs } from '../lib/job-commands.js';
 import { cmdHook, cmdOnExit, cmdQaDone, cmdQaProvisioned } from '../lib/commands/callbacks.js';
 import { cmdHelp } from '../lib/commands/help.js';
+import { cmdInit } from '../lib/commands/init.js';
 import { cmdAbort, cmdAdvance, cmdApprove, cmdDebug, cmdDone, cmdPause, cmdPoll, cmdRequeue, cmdReset, cmdResume, cmdRoute, cmdSetPr, cmdSkip, cmdStart, cmdTriage } from '../lib/commands/issue.js';
 import { cmdLogs } from '../lib/commands/logs.js';
 import { cmdCleanup, cmdLearn, cmdMissed, cmdRebase, cmdReconcile, cmdReleaseFix, cmdReleasePoll, cmdSupervise } from '../lib/commands/maintenance.js';
@@ -11,6 +12,7 @@ import { cmdCost, cmdFocus, cmdLifecycle, cmdList, cmdStats, cmdStatus, cmdSumma
 import { cmdWait, cmdWatch } from '../lib/commands/watch.js';
 
 const COMMANDS = {
+  init: cmdInit,
   poll: cmdPoll,
   watch: cmdWatch,
   list: cmdList,

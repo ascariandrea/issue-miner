@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Home folder: installed as a package, `config.json`, `.env` and `state/` live in `~/.issue-miner/` (`ISSUE_MINER_HOME` overrides); a clone keeps them in the clone. `issue-miner init` creates them, `init --launchd` writes the macOS background job. Own QA adapters can sit in `adapters/<name>/` next to `config.json`.
+- Approving a plan or moving an issue by hand is logged with where it came from (TUI or shell).
+- The rebase conflict-marker guard flags only markers the branch adds, not stale ones already on the base branch.
+
 ## [0.1.0]
 
 First public release.

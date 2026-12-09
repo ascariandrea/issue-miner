@@ -12,11 +12,13 @@
     <string>watch</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>{{ISSUE_MINER}}</string>
+  <string>{{ISSUE_MINER_HOME}}</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
     <string>{{PATH}}</string>
+    <key>ISSUE_MINER_HOME</key>
+    <string>{{ISSUE_MINER_HOME}}</string>
     <key>ISSUE_MINER_TERMINAL</key>
     <string>headless</string>
   </dict>
@@ -25,8 +27,8 @@
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>{{ISSUE_MINER}}/state/watch.log</string>
+  <string>{{ISSUE_MINER_HOME}}/state/watch.log</string>
   <key>StandardErrorPath</key>
-  <string>{{ISSUE_MINER}}/state/watch.log</string>
+  <string>{{ISSUE_MINER_HOME}}/state/watch.log</string>
 </dict>
 </plist>

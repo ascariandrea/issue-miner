@@ -60,15 +60,14 @@ Each stage runs in a fresh [Claude Code](https://claude.com/claude-code) session
 git clone https://github.com/ascariandrea/issue-miner.git
 cd issue-miner && pnpm install
 
-# credentials: ./.env (or <workspaceRoot>/.env)
-echo 'LINEAR_API_KEY=lin_api_…' > .env
-
-# configuration
-cp config.example.json config.json
-#   workspaceRoot: the folder holding your repos (default: the parent of this checkout)
-#   teamKey:       your Linear team key
-#   labelMap:      Linear label → directory under workspaceRoot
-#   linearSync.stateMap: lifecycle state → your Linear workflow state names
+# creates config.json, .env and state/ here (installed as a package: in ~/.issue-miner)
+node bin/issue-miner.js init
+#   .env:          LINEAR_API_KEY (or put it in <workspaceRoot>/.env)
+#   config.json:
+#     workspaceRoot: the folder holding your repos (default for a clone: its parent folder)
+#     teamKey:       your Linear team key
+#     labelMap:      Linear label → directory under workspaceRoot
+#     linearSync.stateMap: lifecycle state → your Linear workflow state names
 
 # check routing and workflow states against Linear (read-only)
 node bin/issue-miner.js debug
@@ -77,6 +76,8 @@ node bin/issue-miner.js debug
 node bin/issue-miner.js watch          # foreground loop with a live feed
 node bin/issue-miner.js tui            # dashboard
 ```
+
+**Where your files live.** Run from a clone, `config.json`, `.env` and `state/` sit in the clone. Installed as a package, they go in `~/.issue-miner/`, because upgrades replace the package folder. `ISSUE_MINER_HOME` points anywhere else. Outside a clone, `workspaceRoot` must be set in `config.json`.
 
 ### First run: one issue, end to end
 
@@ -98,8 +99,7 @@ Optionally put it on your `PATH`: `ln -sf "$PWD/bin/issue-miner.js" ~/.local/bin
 To run it in the background on macOS (survives the shell; pauses while the laptop sleeps):
 
 ```bash
-sed -e "s#{{ISSUE_MINER}}#$PWD#g" -e "s#{{PATH}}#$PATH#g" \
-  launchd.plist.template > ~/Library/LaunchAgents/dev.issue-miner.watch.plist
+node bin/issue-miner.js init --launchd    # writes ~/Library/LaunchAgents/dev.issue-miner.watch.plist
 launchctl load ~/Library/LaunchAgents/dev.issue-miner.watch.plist
 ```
 
@@ -185,7 +185,7 @@ Where and how QA runs is up to the **QA adapter** (`qa.adapter`):
 
   `verdict` is `PASS`, `FAIL`, `PARTIAL` or `BLOCKED`; a run with no verdict line is an `ERROR`.
 
-- **Your own adapter:** `"adapter": "./path/to/adapter.js"` (relative to `config.json`) or a folder under `adapters/<name>/`. An adapter can pick a target per PR (a preview deploy, a local stack, staging), create and delete per-branch environments, write its own briefing prompts and add follow-ups such as opening a PR with new specs. See [docs/qa-adapters.md](docs/qa-adapters.md) for the contract.
+- **Your own adapter:** `"adapter": "./path/to/adapter.js"` (relative to `config.json`) or a folder `adapters/<name>/` next to your `config.json`. An adapter can pick a target per PR (a preview deploy, a local stack, staging), create and delete per-branch environments, write its own briefing prompts and add follow-ups such as opening a PR with new specs. See [docs/qa-adapters.md](docs/qa-adapters.md) for the contract.
 
 If the QA run prints `QA run <run-id> started` and its agent's Claude stream-json log is at `$ISSUE_MINER_QA_RUNS_DIR/<run-id>/events.jsonl` (default `~/.claude/qa-runs`), each Playwright result shows up live in `watch`, `logs` and the TUI (`QA ✓ 1a. …`, `QA ✘→✓ 2b. …`).
 
@@ -282,7 +282,7 @@ issue-miner logs <job-id> -f                        # follow it, exits when the 
 
 | Field | Meaning |
 |-------|---------|
-| `workspaceRoot` | The folder (a monorepo or a directory of repos) issues are routed into. Default: the parent folder of this checkout. Its `.env` is read for `LINEAR_API_KEY` and `ISSUE_MINER_*` only. |
+| `workspaceRoot` | The folder (a monorepo or a directory of repos) issues are routed into. Default for a clone: its parent folder; required otherwise. Its `.env` is read for `LINEAR_API_KEY` and `ISSUE_MINER_*` only. |
 | `githubOwner` | Optional default GitHub org or user: `repo#N` means `<githubOwner>/repo#N`, and triage scopes its PR search to it. |
 | `teamKey` | Linear team key filter. `null` = all teams. |
 | `labelMap` | `{ "<linear-label>": "<dir relative to workspaceRoot>" }`. First match wins; `"."` is the workspace root. |
@@ -344,7 +344,7 @@ issue-miner runs coding agents **unattended, with write access to your repositor
 
 ## State files
 
-Runtime state lives in `state/` (gitignored): `queue.json`, `seen.json`, `lifecycle.json` (per-issue state machine), `active/` (concurrency lockfiles), `reviews/`, `plans/`, `qa/` (briefs, results, QA logs), `worktrees/`, `logs/` (session output, stream-json), `jobs/`, `summaries/` and `events.jsonl` (the activity feed).
+Runtime state lives in `state/` in your home folder (gitignored in a clone): `queue.json`, `seen.json`, `lifecycle.json` (per-issue state machine), `active/` (concurrency lockfiles), `reviews/`, `plans/`, `qa/` (briefs, results, QA logs), `worktrees/`, `logs/` (session output, stream-json), `jobs/`, `summaries/` and `events.jsonl` (the activity feed).
 
 ## Development
 
