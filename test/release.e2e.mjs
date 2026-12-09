@@ -60,6 +60,12 @@ async function mergedAndTracked(extraEnv = {}) {
 }
 
 const poll = (t) => t.cli('release-poll');
+// Back to waiting on `stage` with `n` checks done: right after a poll the issue may still be
+// waiting before its check session starts, so the state alone says nothing.
+const afterCheck = (t, stage, n, label) => waitFor(() => {
+  const lc = t.lifecycle();
+  return lc.state === 'release-waiting' && lc.release?.stage === stage && (lc.release.checks?.length ?? 0) === n ? lc : null;
+}, 90_000, label);
 // Poll (as the TUI does every few minutes) until the issue reaches `state`, never while a check
 // session runs: a fixed number of polls misses a step on a slow machine.
 const pollUntil = (t, state, label, timeoutMs = 180_000) => waitFor(() => {
@@ -76,7 +82,7 @@ const at = (t, state, stage, label) => waitFor(() => {
 test('merged → staging deploy and checks → release tag → production deploy and checks → released', async () => {
   const t = await mergedAndTracked();
   poll(t); // staging deployed → check 1
-  await at(t, 'release-waiting', 'staging', 'staging check 1');
+  await afterCheck(t, 'staging', 1, 'staging check 1');
   assert.equal(t.lifecycle().release.checks.length, 1);
   assert.equal(t.lifecycle().release.deploy.sha, 'm3rg3');
   poll(t); // check 2 → staging done, waiting for a release
@@ -105,7 +111,7 @@ test('merged → staging deploy and checks → release tag → production deploy
 test('a monitoring check held past its window (usage gate, no watch) is skipped; one still in its window runs', async () => {
   const t = await mergedAndTracked();
   poll(t); // staging deployed → check 1
-  await at(t, 'release-waiting', 'staging', 'staging check 1');
+  await afterCheck(t, 'staging', 1, 'staging check 1');
   // Check 2 was due, but the usage gate held it and nothing relaunched it.
   const hold = (finishedAt) => {
     const file = join(t.state, 'lifecycle.json');
@@ -125,7 +131,7 @@ test('a monitoring check held past its window (usage gate, no watch) is skipped;
   // Hours late: checking now would read the wrong logs → the stage passes, checks skipped.
   const again = await mergedAndTracked();
   poll(again);
-  await at(again, 'release-waiting', 'staging', 'staging check 1');
+  await afterCheck(again, 'staging', 1, 'staging check 1');
   const file = join(again.state, 'lifecycle.json');
   const all = JSON.parse(readFileSync(file, 'utf8'));
   Object.assign(all['ENG-1'], { state: 'release-monitoring', awaitingSlot: true });
