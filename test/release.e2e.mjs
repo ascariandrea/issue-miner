@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup, waitFor, script } from './helpers/e2e.mjs';
+import { setup, waitFor, script, stateDump } from './helpers/e2e.mjs';
 
 const RELEASE = { release: { enabled: true, checksAt: [0, 0] } };
 
@@ -60,12 +60,15 @@ async function mergedAndTracked(extraEnv = {}) {
 }
 
 const poll = (t) => t.cli('release-poll');
+// A check session moves the issue on (on-exit) a moment before its process leaves the active
+// list, and release-poll does nothing while it is listed: a step is settled only once both hold.
+const idle = (t) => !existsSync(join(t.state, 'active', 'ENG-1.json'));
 // Back to waiting on `stage` with `n` checks done: right after a poll the issue may still be
 // waiting before its check session starts, so the state alone says nothing.
 const afterCheck = (t, stage, n, label) => waitFor(() => {
   const lc = t.lifecycle();
-  return lc.state === 'release-waiting' && lc.release?.stage === stage && (lc.release.checks?.length ?? 0) === n ? lc : null;
-}, 90_000, label);
+  return lc.state === 'release-waiting' && lc.release?.stage === stage && (lc.release.checks?.length ?? 0) === n && idle(t) ? lc : null;
+}, 90_000, label, () => stateDump(t.state));
 // Poll (as the TUI does every few minutes) until the issue reaches `state`, never while a check
 // session runs: a fixed number of polls misses a step on a slow machine.
 const pollUntil = (t, state, label, timeoutMs = 180_000) => waitFor(() => {
@@ -73,11 +76,11 @@ const pollUntil = (t, state, label, timeoutMs = 180_000) => waitFor(() => {
   if (lc.state === state) return lc;
   if (lc.state !== 'release-monitoring') poll(t);
   return null;
-}, timeoutMs, label);
+}, timeoutMs, label, () => stateDump(t.state));
 const at = (t, state, stage, label) => waitFor(() => {
   const lc = t.lifecycle();
-  return lc.state === state && (!stage || lc.release?.stage === stage) ? lc : null;
-}, 90_000, label);
+  return lc.state === state && (!stage || lc.release?.stage === stage) && idle(t) ? lc : null;
+}, 90_000, label, () => stateDump(t.state));
 
 test('merged → staging deploy and checks → release tag → production deploy and checks → released', async () => {
   const t = await mergedAndTracked();
@@ -92,7 +95,7 @@ test('merged → staging deploy and checks → release tag → production deploy
   assert.equal(t.lifecycle().release.phase, 'tag');
   t.env.FAKE_RELEASED = '1';
   poll(t); // v1.0.0 contains it, production deployed → check 1
-  lc = await waitFor(() => (t.lifecycle().state === 'release-waiting' && t.lifecycle().release.checks?.length === 1 ? t.lifecycle() : null), 90_000, 'production check 1');
+  lc = await afterCheck(t, 'production', 1, 'production check 1');
   assert.equal(lc.release.tag, 'v1.0.0');
   assert.equal(lc.release.deploy.sha, 't4g');
   poll(t);

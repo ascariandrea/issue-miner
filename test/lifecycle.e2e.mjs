@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync, readFileSync, readdirSync, existsSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup, sh, waitFor, BIN, PKG } from './helpers/e2e.mjs';
+import { setup, sh, waitFor, stateDump, BIN, PKG } from './helpers/e2e.mjs';
 
 test('full lifecycle runs unattended through QA fail → fix → pass', async () => {
   const t = setup();
@@ -184,7 +184,7 @@ test('watch --only stops once the issue waits on a person (PR open after QA), no
   const res = spawnSync('node', [BIN, 'watch', '--only', 'eng-1', '--interval', '2', '--no-notify'], {
     cwd: PKG, env: t.env, encoding: 'utf8', timeout: 90_000,
   });
-  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.status, 0, `${res.stdout.slice(-3000)}\n${stateDump(t.state)}`);
   assert.match(res.stdout, /ENG-1 waiting on you \(pr-open, QA PASS\) — stopping\./);
   assert.equal(t.lifecycle().state, 'pr-open', 'still open: nothing was merged');
   rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

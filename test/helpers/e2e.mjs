@@ -34,14 +34,27 @@ export function sh(cwd, cmd, args) {
   return res.stdout.trim();
 }
 
-export async function waitFor(fn, timeoutMs, label) {
+// `dump`: what to print on a timeout (the state the run got stuck in).
+export async function waitFor(fn, timeoutMs, label, dump = null) {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
     const v = fn();
     if (v) return v;
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error(`timed out waiting for ${label}`);
+  let extra = '';
+  if (dump) { try { extra = `\n${dump()}`; } catch (err) { extra = `\n(dump failed: ${err.message})`; } }
+  throw new Error(`timed out waiting for ${label}${extra}`);
+}
+
+/** The issue's lifecycle, active sessions and last events: what a timed-out e2e step was stuck on. */
+export function stateDump(stateDir, id = 'ENG-1') {
+  const read = (f) => { try { return readFileSync(join(stateDir, f), 'utf8'); } catch { return ''; } };
+  const lc = (() => { try { return JSON.parse(read('lifecycle.json'))[id]; } catch { return null; } })();
+  let active = [];
+  try { active = readdirSync(join(stateDir, 'active')); } catch { /* none */ }
+  const events = read('events.jsonl').trim().split('\n').slice(-15).join('\n');
+  return `lifecycle ${id}: ${JSON.stringify(lc)}\nactive: ${active.join(', ') || '(none)'}\nlast events:\n${events}`;
 }
 
 export function setup({ planGate = false, crashOn = '', provision = false, triage = null, extraQueued = [], resume = false, qa = {}, extraEnv = {}, adapter = 'command', fakes = null, extraConfig = {} } = {}) {
