@@ -63,6 +63,15 @@
     }
   },
   "stageAgents": {},
+  "paperclip": {
+    "url": "https://paperclip.example.com",
+    "companyId": "",
+    "projects": {},
+    "issues": [],
+    "pollSec": 20,
+    "timeoutMin": 240,
+    "loop": null
+  },
   "merge": {
     "enabled": false,
     "approvers": [],

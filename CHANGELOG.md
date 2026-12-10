@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Paperclip loop mode (`paperclip.loop`): one Paperclip task per issue, reused by every Paperclip stage, with Paperclip's review stage (reviewer agent) and an optional approval stage (you, first round). Paperclip runs code → review → changes until approved; issue-miner skips its own review of the approved head, stops the loop after `maxRounds` change requests, attaches a watchdog only after a stall, and counts only the round's runs in its cost and log.
+
 - E2E QA waits for the PR's CI: while checks run on the PR head the issue waits in `qa-briefing`; red checks send it back to a fix round with the failed checks (links and `gh run view --log-failed` commands) as a blocking finding, checked again by the follow-up review. Options `qa.waitForCi`, `qa.ciWaitMin`, `qa.ciGraceMin`, `qa.ciFixRounds`, `qa.ciIgnore`.
 
 - QA adapters get issue-miner's adapter API as the factory's second argument (`(qaCfg, api)`: workspace root, `logEvent`, `upsertLifecycle`, the QA run helpers and prompt building blocks; see docs/qa-adapters.md), so an adapter kept outside issue-miner never imports its files.

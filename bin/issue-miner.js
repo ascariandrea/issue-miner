@@ -10,6 +10,7 @@ import { cmdLogs } from '../lib/commands/logs.js';
 import { cmdCleanup, cmdLearn, cmdMissed, cmdRebase, cmdReconcile, cmdReleaseFix, cmdReleasePoll, cmdSupervise } from '../lib/commands/maintenance.js';
 import { cmdCost, cmdFocus, cmdLifecycle, cmdList, cmdStats, cmdStatus, cmdSummary, cmdTui } from '../lib/commands/status.js';
 import { cmdWait, cmdWatch } from '../lib/commands/watch.js';
+import { cmdPaperclipStage } from '../lib/commands/paperclip.js';
 
 const COMMANDS = {
   init: cmdInit,
@@ -25,6 +26,7 @@ const COMMANDS = {
   active: cmdStatus,
   done: cmdDone,
   'on-exit': cmdOnExit,
+  'paperclip-stage': cmdPaperclipStage,
   'qa-done': cmdQaDone,
   'qa-provisioned': cmdQaProvisioned,
   approve: cmdApprove,
