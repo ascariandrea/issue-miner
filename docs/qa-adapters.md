@@ -10,7 +10,20 @@ issue-miner owns the QA **stages**: briefing, optional env provisioning, the run
 | `"<name>"` | `adapters/<name>/index.js` in this checkout |
 | `"./path/adapter.js"` | a module, relative to `config.json` (absolute paths and `~/` work too) |
 
-The module's default export is either the adapter object or a factory `(qaConfig) => adapter`, called once with the raw `qa` block of `config.json`. Every other key of that block is yours: `qa.command`, `qa.myOption`, …
+The module's default export is either the adapter object or a factory `(qaConfig, api) => adapter`, called once with the raw `qa` block of `config.json` and issue-miner's adapter API. Every other key of that block is yours: `qa.command`, `qa.myOption`, …
+
+### The adapter API
+
+An adapter that lives outside issue-miner (your own repo, `<home>/adapters/<name>`) can't import issue-miner's files reliably: use the `api` the factory gets instead ([lib/adapter-api.js](../lib/adapter-api.js)).
+
+| Member | What it is |
+|--------|-----------|
+| `version` | The API version (now `1`). Check it and fail with a clear message on one you don't know. |
+| `workspaceRoot`, `stateDir`, `configPath` | Where the repos, issue-miner's state and `config.json` are. |
+| `logEvent(identifier, type, msg, extra?)` | Add a line to the issue's feed (`issue-miner logs`, the TUI). |
+| `upsertLifecycle(identifier, patch)` | Save adapter fields on the issue's lifecycle record (no state change). |
+| `qa.spawnQaProcess`, `qa.ensureDir`, `qa.parseQaLog`, `qa.scenarioStats`, `qa.describeStats`, `qa.POSTABLE_VERDICTS` | The QA run helpers (see `launchRun` below). |
+| `prompt.header`, `prompt.join`, `prompt.unattendedLine`, `prompt.jobHeader`, `prompt.NO_LINEAR_WRITES`, `prompt.qaValueLines`, `prompt.LOW_VALUE_FIELDS` | Building blocks of issue-miner's own prompts, for an adapter's `briefPrompt` / `reportPrompt`. |
 
 ## Lifecycle
 
@@ -57,9 +70,8 @@ Called when the briefing session exits. `rawBrief` is the JSON the session wrote
 Start the QA run **detached** and return `{ pid, logPath }` (optionally `depsSummary`, a line for the feed). When it ends, it must call `issue-miner qa-done <identifier> --rc <rc> --log <logPath>`. The core helper does that for you:
 
 ```js
-import { spawnQaProcess } from '../../lib/qa.js';
-return spawnQaProcess(identifier, '/path/to/run.sh', [...args, '--', brief], { env });
-// or a shell string: spawnQaProcess(identifier, 'make e2e', [], { shell: true, env })
+return api.qa.spawnQaProcess(identifier, '/path/to/run.sh', [...args, '--', brief], { env });
+// or a shell string: api.qa.spawnQaProcess(identifier, 'make e2e', [], { shell: true, env })
 ```
 
 ## Optional members
@@ -112,16 +124,14 @@ For adapters that create a per-branch environment when a PR has none. issue-mine
 
 ```js
 // qa/preview-adapter.js — test every PR on its Vercel preview with a Playwright agent script.
-import { spawnQaProcess } from 'issue-miner/lib/qa.js'; // or a relative path to lib/qa.js
-
-export default (qa) => ({
+export default (qa, api) => ({
   name: 'preview',
   planRun({ lc, brief }) {
     if (!lc.prUrl) return { kind: 'notRun', reason: 'no PR' };
     return { kind: 'run', mode: 'preview', label: 'the PR preview', args: [lc.prUrl], brief: brief.brief };
   },
   launchRun(id, { args, brief }, cfg) {
-    return spawnQaProcess(id, qa.script, [...args, '--budget', String(cfg.qa.budgetUsd), '--', brief]);
+    return api.qa.spawnQaProcess(id, qa.script, [...args, '--budget', String(cfg.qa.budgetUsd), '--', brief]);
   },
 });
 ```

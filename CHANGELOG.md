@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- QA adapters get issue-miner's adapter API as the factory's second argument (`(qaCfg, api)`: workspace root, `logEvent`, `upsertLifecycle`, the QA run helpers and prompt building blocks; see docs/qa-adapters.md), so an adapter kept outside issue-miner never imports its files.
+
 - QA results: a run with scenarios blocked by the environment and no real failure is BLOCKED (never posted on the PR; the job says to fix the env and re-run), whatever the agent graded it. NOT TESTABLE gaps alone stay PARTIAL. `qa-comment` refuses while the run's own `--comment` post is pending or done (`--force` posts again), and `jobs` shows the PR comment as pending / posted / failed.
 
 - Home folder: installed as a package, `config.json`, `.env` and `state/` live in `~/.issue-miner/` (`ISSUE_MINER_HOME` overrides); a clone keeps them in the clone. `issue-miner init` creates them, `init --launchd` writes the macOS background job. Own QA adapters can sit in `adapters/<name>/` next to `config.json`.
