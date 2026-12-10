@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- E2E QA waits for the PR's CI: while checks run on the PR head the issue waits in `qa-briefing`; red checks send it back to a fix round with the failed checks (links and `gh run view --log-failed` commands) as a blocking finding, checked again by the follow-up review. Options `qa.waitForCi`, `qa.ciWaitMin`, `qa.ciGraceMin`, `qa.ciFixRounds`, `qa.ciIgnore`.
+
 - QA adapters get issue-miner's adapter API as the factory's second argument (`(qaCfg, api)`: workspace root, `logEvent`, `upsertLifecycle`, the QA run helpers and prompt building blocks; see docs/qa-adapters.md), so an adapter kept outside issue-miner never imports its files.
 
 - QA results: a run with scenarios blocked by the environment and no real failure is BLOCKED (never posted on the PR; the job says to fix the env and re-run), whatever the agent graded it. NOT TESTABLE gaps alone stay PARTIAL. `qa-comment` refuses while the run's own `--comment` post is pending or done (`--force` posts again), and `jobs` shows the PR comment as pending / posted / failed.

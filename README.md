@@ -164,6 +164,8 @@ With `qa.enabled`, every PR gets an end-to-end QA run before it is handed to you
 3. **qa-running:** the adapter's QA run, detached (it may take an hour). Its output ends with a verdict line and a report.
 4. **qa-fixing** on `FAIL`: a session fixes what QA found and pushes, and QA runs again, up to `qa.maxQaRounds`.
 
+QA waits for the PR's own CI first. While its checks run on the PR head, the issue waits in `qa-briefing` (up to `qa.ciWaitMin`, 30 min, then QA goes ahead). When they fail, the issue goes back to `fixing` with the failed checks, their links and the `gh run view … --log-failed` commands as a blocking finding, then through the follow-up review to QA again; after `qa.ciFixRounds` (2) such rounds it waits for you. A QA env deploys the branch, so a test that fails or an app that doesn't boot is cheaper to fix before. A head with no checks waits `qa.ciGraceMin` (3 min) for them to appear, then goes ahead (a repo without CI).
+
 QA never runs twice on the same PR head: once a run gave a real verdict (`PASS`, `FAIL`, `PARTIAL`) on a commit, a later QA on that commit (a retry, a manual `advance … qa-briefing`) goes straight back to `pr-open` with that verdict. Push something, or `issue-miner start <ID> --force`, to test again. `BLOCKED` / `ERROR` runs tested nothing and do run again. `qa.skipUnchanged: false` turns this off.
 
 Where and how QA runs is up to the **QA adapter** (`qa.adapter`):
@@ -313,6 +315,7 @@ issue-miner logs <job-id> -f                        # follow it, exits when the 
 | `qa.maxQaRounds` | QA fail → fix → re-run rounds before handing over (default `1`). |
 | `qa.budgetUsd` | Budget passed to the QA run (default `20`). |
 | `qa.draftUntilPass` | On by default: with QA on, the PR is opened as a draft and marked ready for review (`gh pr ready`) only once E2E QA passes, or when QA has nothing to test. Any other outcome leaves it a draft and flags it for you. |
+| `qa.waitForCi` | On by default: QA waits for the PR's CI and a red CI goes back to a fix round (above). `qa.ciWaitMin` (30), `qa.ciGraceMin` (3), `qa.ciFixRounds` (2); `qa.ciIgnore`: check-name regexes never waited for or fixed (e.g. `["^release"]`). |
 | `qa.skipUnchanged` | On by default: no QA run on a PR head that already got a `PASS` / `FAIL` / `PARTIAL` (`start <ID> --force` overrides). |
 | `qa.report.enabled` | Post the QA result as a PR comment (off by default; only real verdicts are posted). |
 | `qa.provisionEnv` / `qa.maxEnvs` / `qa.reclaimIdleEnvs` | For adapters that create envs: allow it, and cap how many live at once (default `2`). Envs are deleted when the PR merges or closes, and right away when their creation fails (a half-built env is useless). At the cap, `reclaimIdleEnvs` (on by default) deletes the env of an issue whose QA already finished and waits on a person, oldest first, to make room; envs of issues in QA and of one-off jobs are never reclaimed. |

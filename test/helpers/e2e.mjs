@@ -199,7 +199,17 @@ if [ "$1 $2" = "pr view" ]; then
   br="feature/eng-$n"
   oid=$(git --git-dir "${origin}" rev-parse --verify -q "refs/heads/$br" 2>/dev/null || git --git-dir "${origin}" for-each-ref --sort=-committerdate --count=1 --format="%(objectname)" refs/heads/feature refs/heads/issue-miner 2>/dev/null | grep . || echo abc)
   base=main; [ -f "${root}/pr-$n-base" ] && base=$(cat "${root}/pr-$n-base")
-  echo '{"url":"https://github.com/acme/demo/pull/'$n'","number":'$n',"title":"feat: demo cart","body":"Fixes ENG-'$n'","state":"'"\${FAKE_PR_STATE:-OPEN}"'","author":{"login":"other-session"},"headRefName":"'$br'","headRefOid":"'$oid'","baseRefName":"'$base'","mergeable":"'"\${FAKE_MERGEABLE:-MERGEABLE}"'","isDraft":false,"reviewDecision":null,"reviews":[],"mergeCommit":{"oid":"m3rg3"},"mergedAt":"2026-01-01T00:00:00Z"}'
+  # The PR's CI (<root>/ci: pass | fail | pending | none | fail-until-fix; default pass).
+  # fail-until-fix: red until a fixing session ran (the stage log has a FIX stage).
+  ci=pass; [ -f "${root}/ci" ] && ci=$(cat "${root}/ci")
+  if [ "$ci" = fail-until-fix ]; then if grep -q "^STAGE: FIX" "${root}/stages.log" 2>/dev/null; then ci=pass; else ci=fail; fi; fi
+  case "$ci" in
+    fail) checks='[{"__typename":"CheckRun","name":"test","workflowName":"ci","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/acme/demo/actions/runs/42/job/7"}]' ;;
+    pending) checks='[{"__typename":"CheckRun","name":"test","workflowName":"ci","status":"IN_PROGRESS","conclusion":null}]' ;;
+    none) checks='[]' ;;
+    *) checks='[{"__typename":"CheckRun","name":"test","workflowName":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
+  esac
+  echo '{"statusCheckRollup":'"$checks"',"url":"https://github.com/acme/demo/pull/'$n'","number":'$n',"title":"feat: demo cart","body":"Fixes ENG-'$n'","state":"'"\${FAKE_PR_STATE:-OPEN}"'","author":{"login":"other-session"},"headRefName":"'$br'","headRefOid":"'$oid'","baseRefName":"'$base'","mergeable":"'"\${FAKE_MERGEABLE:-MERGEABLE}"'","isDraft":false,"reviewDecision":null,"reviews":[],"mergeCommit":{"oid":"m3rg3"},"mergedAt":"2026-01-01T00:00:00Z"}'
   exit 0
 fi
 # Like GitHub right after \`gh pr create\`: the search index has not caught up

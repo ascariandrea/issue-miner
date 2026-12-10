@@ -478,3 +478,41 @@ test('QA is not run again on a PR head it already gave a verdict for, unless for
   await waitFor(() => (runs() === 2 && t.lifecycle().state === 'pr-open' ? true : null), 60_000, 'forced QA run');
   rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
+
+test('QA waits for the PR\'s CI: red CI goes back to a fix round with the failed checks as the finding, then QA runs on green', async () => {
+  const t = setup();
+  writeFileSync(join(t.root, 'ci'), 'fail-until-fix');
+  t.cli('start');
+  const lc = await waitFor(() => {
+    const cur = t.lifecycle();
+    return cur.state === 'pr-open' && cur.qa?.verdict === 'PASS' ? cur : null;
+  }, 60_000, 'pr-open with QA PASS', () => stateDump(t.state));
+  const states = lc.history.map((h) => h.state);
+  const firstQa = states.indexOf('qa-briefing');
+  assert.equal(states[firstQa + 1], 'fixing', 'red CI at the QA briefing → fixing');
+  assert.ok(states.indexOf('qa-running') > firstQa + 1, 'QA ran after the CI fix');
+  assert.equal(lc.ciFixRound ?? null, null, 'reset once CI is green');
+  const prompts = readFileSync(join(t.root, 'all-prompts.txt'), 'utf8');
+  assert.match(prompts, /STAGE: FIX/);
+  const events = readFileSync(join(t.state, 'events.jsonl'), 'utf8');
+  assert.match(events, /CI fails on [0-9a-f]{7}: ci \/ test → CI fix round 1 before QA/);
+  // The follow-up review after the fix checks the CI finding (its "previous findings").
+  assert.match(prompts, /Previous findings:\n- \[blocking\] \? — The PR's CI fails on its head [0-9a-f]{7}: ci \/ test \(https:\/\/github\.com\/acme\/demo\/actions\/runs\/42\/job\/7\)/);
+  assert.match(prompts, /gh run view 42 -R acme\/demo --log-failed/);
+  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('QA waits while the PR\'s CI runs, and starts once it is green', async () => {
+  const t = setup();
+  writeFileSync(join(t.root, 'ci'), 'pending');
+  t.cli('start');
+  await waitFor(() => (/QA waits for the PR's CI: CI still running/.test(readFileSync(join(t.state, 'events.jsonl'), 'utf8')) ? true : null), 60_000, 'QA waiting on CI', () => stateDump(t.state));
+  const lc = t.lifecycle();
+  assert.equal(lc.state, 'qa-briefing');
+  assert.equal(lc.awaitingSlot, true, 'waits; watch retries');
+  assert.ok(!existsSync(t.runs) || !readFileSync(t.runs, 'utf8').trim(), 'no QA run yet');
+  writeFileSync(join(t.root, 'ci'), 'pass');
+  t.cli('start', 'ENG-1');
+  await waitFor(() => (t.lifecycle().qa?.verdict ? true : null), 60_000, 'QA ran', () => stateDump(t.state));
+  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
