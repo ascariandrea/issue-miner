@@ -332,6 +332,7 @@ export function App() {
     // No session runs: drop a leftover lockfile before the new stage.
     clearActive(selected.identifier);
     upsertLifecycle(selected.identifier, { state: newState });
+    logEvent(selected.identifier, 'state', `${lc.state} → ${newState} (moved by hand in the TUI)`, { from: lc.state, to: newState });
 
     if (LAUNCHABLE.has(newState) && cfg) {
       const activeNow = countActive();
@@ -366,14 +367,10 @@ export function App() {
 
   const checkPrSelected = () => {
     if (!selected) return;
-    const pr = findPrForIssue(selected.identifier);
-    if (!pr) { flash('No PR found.'); return; }
-    upsertLifecycle(selected.identifier, {
-      prUrl: pr.url,
-      ...(pr.isMerged ? { state: 'merged' } : pr.isClosed ? { state: 'closed', attention: null } : {}),
-    });
-    flash(`${selected.identifier}: ${pr.state}  ${pr.url}`);
-    refresh();
+    // Through reconcile: logged, synced to Linear, and with its guards (a PR that only mentions
+    // the issue, or an issue already past its merge, is not moved). Writing the state here
+    // once moved on-hold and release issues back to "merged" with no trace in the feed.
+    runCli(['reconcile', selected.identifier], `Checking the PR of ${selected.identifier}…`);
   };
 
   // Run a issue-miner CLI command in a child process (its console output would break
@@ -582,8 +579,9 @@ export function App() {
       ask(`Abort ${id}? Its lock is cleared, it is marked failed and paused.`, () => {
         clearActive(id);
         setPaused(id);
+        const was = getLifecycle(id)?.state ?? null;
         upsertLifecycle(id, { state: 'failed' });
-        logEvent(id, 'info', 'aborted in the TUI (X)');
+        logEvent(id, 'state', `${was ?? 'new'} → failed (aborted in the TUI, X)`, { from: was, to: 'failed' });
         flash(`${id}: aborted (failed + paused)`);
         refresh();
       });

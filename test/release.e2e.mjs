@@ -194,3 +194,12 @@ test('release tracking off: a merged PR stays merged', async () => {
   assert.equal(t.lifecycle().state, 'merged');
   rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
+
+test('reconcile <ID> (TUI c) on an issue following its release leaves it there, not back at merged', async () => {
+  const t = await mergedAndTracked();
+  t.cli('reconcile', 'ENG-1');
+  const lc = t.lifecycle();
+  assert.ok(lc.state.startsWith('release-'), lc.state);
+  assert.equal(lc.history.filter((h) => h.state === 'merged').length, 1, 'merged once, never again');
+  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
