@@ -65,6 +65,8 @@ function fakePaperclip(script) {
       }
       return reply(t);
     }
+    if (/\/companies\/[^/]+\/skills$/.test(path)) return method === 'GET' ? reply([]) : reply({ id: 'sk1', key: 'local/issue-miner-task', ...json });
+    if (/\/companies\/[^/]+\/skills\/sk1$/.test(path)) return reply({ id: 'sk1', currentVersionId: 'v1' });
     if (/\/documents\//.test(path)) return method === 'GET' ? reply(null, 404) : reply({});
     if (/\/watchdog$/.test(path)) return reply({});
     if (/\/runs$/.test(path)) return reply([]);
@@ -74,17 +76,16 @@ function fakePaperclip(script) {
 }
 
 const cfg = {
-  paperclip: { url: 'https://pc.test', companyId: 'co', pollSec: 0, timeoutMin: 5, loop: { reviewer: 'pcStaff', approverUserId: 'u-me', maxRounds: 2 } },
+  paperclip: { url: 'https://pc.test', companyId: 'co', pollSec: 0, timeoutMin: 5, loop: { reviewer: 'pcStaff', maxRounds: 2 } },
   agents: { pcStaff: { agentId: 'staff-id' } },
 };
 const profile = { name: 'pcFse', backend: 'paperclip', agentId: 'fse-id', projectId: 'proj' };
 const quiet = { log: () => {}, writeLog: () => {}, sleep: async () => {} };
 
-test('loopSettings / loopPolicy: reviewer from a profile name; approval only on the first round', () => {
+test('loopSettings / loopPolicy: reviewer from a profile name; a review stage only (you review the PR)', () => {
   const loop = pc.loopSettings(cfg);
   assert.equal(loop.reviewerAgentId, 'staff-id');
-  assert.deepEqual(pc.loopPolicy(loop, { firstRound: true }).stages.map((s) => s.type), ['review', 'approval']);
-  assert.deepEqual(pc.loopPolicy(loop, { firstRound: false }).stages.map((s) => s.type), ['review']);
+  assert.deepEqual(pc.loopPolicy(loop).stages.map((s) => s.type), ['review']);
   assert.equal(pc.loopSettings({ paperclip: {} }), null, 'no loop: one task per stage');
   assert.equal(pc.issueTaskTitle('ENG-1', 'x\nLinear issue ENG-1: Add a cart\n'), 'ENG-1 · Add a cart');
 });
@@ -96,17 +97,23 @@ test('a coding round: one task with the review policy, both roles in its descrip
     { status: 'todo' },
     { status: 'in_review', executionState: { status: 'pending', currentStageType: 'review' } },
     { status: 'in_progress', executionState: { status: 'changes_requested', currentStageType: 'review', changesRequestedCount: 1 } },
-    { status: 'in_review', executionState: { status: 'pending', currentStageType: 'approval', changesRequestedCount: 1 } },
     { status: 'done', executionState: { status: 'completed', changesRequestedCount: 1 } },
   ]);
   const rec = await pc.startPaperclipStage({ cfg, profile, cwd: work, prompt: 'Linear issue ENG-1: Add a cart\ncode it', reviewPrompt: 'review it', identifier: 'ENG-1', run: 'r1', stage: 'coding' });
   assert.equal(rec.loop, true);
-  assert.equal(rec.approval, true);
   const task = fake.tasks.t1;
   assert.equal(task.title, 'ENG-1 · Add a cart');
-  assert.deepEqual(task.executionPolicy.stages.map((s) => s.type), ['review', 'approval']);
+  assert.deepEqual(task.executionPolicy.stages.map((s) => s.type), ['review']);
   assert.equal(task.assigneeAgentId, 'fse-id');
-  assert.match(task.description, /## If you are the executor[\s\S]*code it[\s\S]*## If you are the reviewer[\s\S]*review it/);
+  // The shared rules live in the issue-miner-task skill, attached to both agents; the description is short.
+  assert.match(task.description, /^issue-miner · ENG-1 · round "coding" · branch `feature\/eng-1`\. Follow your `issue-miner-task` skill/);
+  assert.match(task.description, /## Executor: this round's work\n\n[\s\S]*code it[\s\S]*## Reviewer: how to review this round\n\nreview it/);
+  assert.doesNotMatch(task.description, /Setup, before anything else|Never open, mark ready/);
+  const skillPost = fake.calls.find((c) => c.method === 'POST' && /\/skills$/.test(c.path));
+  assert.match(skillPost.body.markdown, /Never open, mark ready, merge, close or comment on a pull request/);
+  assert.match(skillPost.body.markdown, /already done when you wake, do nothing/);
+  const synced = fake.calls.filter((c) => /\/skills\/sync$/.test(c.path)).map((c) => c.path.split('/')[2]).sort();
+  assert.deepEqual(synced, ['fse-id', 'staff-id']);
   // Policy set before the assignment (assigning wakes the executor).
   const patches = fake.calls.filter((c) => c.method === 'PATCH');
   assert.ok('executionPolicy' in patches[0].body && !('assigneeAgentId' in patches[0].body));
@@ -114,11 +121,9 @@ test('a coding round: one task with the review policy, both roles in its descrip
   const rc = await pc.waitPaperclipStage({ cfg, identifier: 'ENG-1', run: 'r1', ...quiet });
   assert.equal(rc, 0);
   const saved = pc.readIssueTask('ENG-1');
-  assert.deepEqual([saved.taskId, saved.reviewedHead, saved.approvedOnce, saved.rounds], ['t1', head, true, 1]);
-  const events = readFileSync(join(state, 'events.jsonl'), 'utf8');
-  assert.match(events, /Paperclip reviewer approved — your approval is needed on https:\/\/pc\.test\/issues\/WER-1/);
+  assert.deepEqual([saved.taskId, saved.reviewedHead, saved.rounds], ['t1', head, 1]);
 
-  // The next round (e.g. a QA fix) reopens the same task: review again, no approval stage.
+  // The next round (e.g. a QA fix) reopens the same task and goes through review again.
   task.status = 'done';
   const rec2 = await pc.startPaperclipStage({ cfg, profile, cwd: work, prompt: 'Linear issue ENG-1: Add a cart\nfix QA', reviewPrompt: 'review it', identifier: 'ENG-1', run: 'r2', stage: 'qa-fixing' });
   assert.equal(rec2.taskId, 't1', 'same task');
@@ -150,7 +155,7 @@ test('no progress for watchdog.afterMin: the watchdog is attached, and removed o
     { status: 'in_review', executionState: { status: 'pending', currentStageType: 'review' } },
     { status: 'done', executionState: { status: 'completed' } },
   ]);
-  const wcfg = { ...cfg, agents: { ...cfg.agents, pcQa: { agentId: 'qa-id' } }, paperclip: { ...cfg.paperclip, loop: { ...cfg.paperclip.loop, approverUserId: null, watchdog: { agent: 'pcQa', afterMin: 0 } } } };
+  const wcfg = { ...cfg, agents: { ...cfg.agents, pcQa: { agentId: 'qa-id' } }, paperclip: { ...cfg.paperclip, loop: { ...cfg.paperclip.loop, watchdog: { agent: 'pcQa', afterMin: 0 } } } };
   await pc.startPaperclipStage({ cfg: wcfg, profile, cwd: work, prompt: 'Linear issue ENG-3: x\ncode', reviewPrompt: 'review', identifier: 'ENG-3', run: 'r1', stage: 'coding' });
   const now = Date.now;
   let t = now();
@@ -177,7 +182,7 @@ test('a hand-off with no run for the new participant: issue-miner wakes it once'
   const { work } = repo();
   const review = { status: 'in_review', assigneeAgentId: 'staff-id', executionState: { status: 'pending', currentStageType: 'review', currentParticipant: { type: 'agent', agentId: 'staff-id' } } };
   const fake = fakePaperclip([review, review, review, review, { status: 'done', executionState: { status: 'completed' } }]);
-  const wcfg = { ...cfg, paperclip: { ...cfg.paperclip, loop: { ...cfg.paperclip.loop, approverUserId: null, wakeAfterMin: 0 } } };
+  const wcfg = { ...cfg, paperclip: { ...cfg.paperclip, loop: { ...cfg.paperclip.loop, wakeAfterMin: 0 } } };
   await pc.startPaperclipStage({ cfg: wcfg, profile, cwd: work, prompt: 'Linear issue ENG-5: x\ncode', reviewPrompt: 'review', identifier: 'ENG-5', run: 'r1', stage: 'coding' });
   const now = Date.now;
   let t = now();
@@ -188,4 +193,41 @@ test('a hand-off with no run for the new participant: issue-miner wakes it once'
   const wakes = fake.calls.filter((c) => c.method === 'POST' && /\/agents\/staff-id\/wakeup$/.test(c.path));
   assert.equal(wakes.length, 1, 'one wake per hand-off');
   assert.equal(wakes[0].body.payload.issueId, 't1');
+});
+
+test('a branch origin already has is not pushed again (a red pre-push hook cannot block a fix round)', async () => {
+  const { work } = repo();
+  sh(work, 'push', '-q', '-u', 'origin', 'feature/eng-1');
+  writeFileSync(join(work, '.git', 'hooks', 'pre-push'), '#!/bin/sh\necho "typecheck failed" >&2\nexit 1\n', { mode: 0o755 });
+  fakePaperclip([{ status: 'done' }]);
+  const rec = await pc.startPaperclipStage({ cfg, profile, cwd: work, prompt: 'Linear issue ENG-6: x\nfix', reviewPrompt: 'review', identifier: 'ENG-6', run: 'r1', stage: 'fixing' });
+  assert.equal(rec.taskRef, 'WER-1');
+});
+
+test('a document the task already has is updated with its latest revision id', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'done' }]);
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    if ((opts.method ?? 'GET') === 'GET' && /\/documents\//.test(url)) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ key: 'k', body: 'old', latestRevisionId: 'rev-2' }) };
+    }
+    return inner(url, opts);
+  };
+  const review = join(state, 'reviews', 'ENG-7.json');
+  mkdirSync(join(state, 'reviews'), { recursive: true });
+  writeFileSync(review, '{"round":1}');
+  await pc.startPaperclipStage({ cfg, profile, cwd: work, prompt: `Linear issue ENG-7: x\nfix what ${review} lists`, reviewPrompt: 'review', identifier: 'ENG-7', run: 'r1', stage: 'fixing' });
+  const put = fake.calls.find((c) => c.method === 'PUT' && /\/documents\//.test(c.path));
+  assert.equal(put.body.baseRevisionId, 'rev-2');
+  assert.equal(put.body.body, '{"round":1}');
+});
+
+test('paperclip.skill false: the shared rules stay inline in the description', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'done' }]);
+  const icfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: icfg, profile, cwd: work, prompt: 'Linear issue ENG-8: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-8', run: 'r1', stage: 'coding' });
+  assert.match(fake.tasks.t1.description, /## If you are the executor[\s\S]*Never open, mark ready[\s\S]*code it[\s\S]*## If you are the reviewer[\s\S]*review it/);
+  assert.ok(!fake.calls.some((c) => /\/skills/.test(c.path)));
 });

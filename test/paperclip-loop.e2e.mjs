@@ -20,14 +20,15 @@ const git = (cwd, ...args) => {
 function agentCommits(origin, branch) {
   const dir = mkdtempSync(join(tmpdir(), 'pc-agent-'));
   spawnSync('git', ['clone', '-q', '-b', branch, origin, dir]);
-  writeFileSync(join(dir, 'api', 'cart.js'), 'export const cart = [];\n');
+  const n = (agentCommits.n = (agentCommits.n ?? 0) + 1);
+  writeFileSync(join(dir, 'api', n === 1 ? 'cart.js' : `fix-${n}.js`), `export const round = ${n};\n`);
   git(dir, 'add', '.');
   git(dir, '-c', 'user.email=a@a', '-c', 'user.name=agent', 'commit', '-qm', 'feat: cart (paperclip)');
   git(dir, 'push', '-q', 'origin', branch);
   rmSync(dir, { recursive: true, force: true });
 }
 
-function fakePaperclip(origin) {
+function fakePaperclip(origin, { reviewDoc = true } = {}) {
   const tasks = {};
   const calls = [];
   let n = 0;
@@ -51,9 +52,9 @@ function fakePaperclip(origin) {
           Object.assign(t, json);
           // Assigned: the coder works, the reviewer approves (all inside Paperclip).
           if (json.assigneeAgentId && json.status === 'todo') {
-            const branch = /git checkout -B (\S+) origin/.exec(t.description)?.[1];
+            const branch = /branch `([^`]+)`/.exec(t.description)?.[1];
             agentCommits(origin, branch);
-            t.reviewDoc = JSON.stringify({ identifier: 'ENG-1', round: 0, hasIssues: false, severity: 'none', summary: 'clean (paperclip review loop)', issues: [] });
+            if (reviewDoc) t.reviewDoc = JSON.stringify({ identifier: 'ENG-1', round: 0, hasIssues: false, severity: 'none', summary: 'clean (paperclip review loop)', issues: [] });
             Object.assign(t, { status: 'done', executionState: { status: 'completed', changesRequestedCount: 0 } });
           }
           return send(t);
@@ -62,9 +63,11 @@ function fakePaperclip(origin) {
       }
       if ((m = /^\/issues\/([^/]+)\/documents\/([^/]+)$/.exec(path))) {
         const t = tasks[m[1]];
-        if (req.method === 'GET') return /^im-reviews-/.test(m[2]) && t.reviewDoc ? send({ body: t.reviewDoc }) : send({ error: 'nf' }, 404);
+        if (req.method === 'GET') return /^im-reviews-/.test(m[2]) && t.reviewDoc ? send({ body: t.reviewDoc, updatedByAgentId: 'staff-id', latestRevisionId: 'r1' }) : send({ error: 'nf' }, 404);
         return send({});
       }
+      if (/\/companies\/[^/]+\/skills$/.test(path)) return req.method === 'GET' ? send([]) : send({ id: 'sk1', key: 'local/issue-miner-task' });
+      if (/\/companies\/[^/]+\/skills\/sk1$/.test(path)) return send({ id: 'sk1', currentVersionId: 'v1' });
       if (/\/runs$/.test(path)) return send([{ runId: 'run1', createdAt: new Date().toISOString(), usageJson: { costUsd: 0.25 } }]);
       if (/\/heartbeat-runs\//.test(path)) return send({ content: '', nextOffset: null });
       return send({});
@@ -73,14 +76,14 @@ function fakePaperclip(origin) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, tasks, calls, url: `http://127.0.0.1:${server.address().port}` })));
 }
 
-test('loop mode: coding on Paperclip is reviewed there; issue-miner skips its own review of that head, then PR and QA as usual', async () => {
-  const t = setup({ extraEnv: { ISSUE_MINER_PAPERCLIP_API_KEY: 'test-key' } });
-  const real = await fakePaperclip(join(t.root, 'origin.git'));
+async function runLoop({ reviewDoc, summary, finalFinding = false }) {
+  const t = setup({ extraEnv: { ISSUE_MINER_PAPERCLIP_API_KEY: 'test-key', ...(finalFinding ? { FAKE_FINAL_FINDING: '1' } : {}) } });
+  const real = await fakePaperclip(join(t.root, 'origin.git'), { reviewDoc });
   // The harness's config, plus the two Paperclip profiles and loop mode.
   const cfgPath = join(t.root, 'config.json');
   const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
   cfg.agents = { ...cfg.agents, pcFse: { backend: 'paperclip', agentId: 'fse-id', projectId: 'proj' }, pcStaff: { backend: 'paperclip', agentId: 'staff-id', projectId: 'proj' } };
-  cfg.stageAgents = { ...(cfg.stageAgents ?? {}), coding: 'pcFse' };
+  cfg.stageAgents = { ...(cfg.stageAgents ?? {}), coding: 'pcFse', 'final-fixing': 'pcFse' };
   cfg.paperclip = { url: real.url, companyId: 'co', pollSec: 0.2, timeoutMin: 2, loop: { reviewer: 'pcStaff' } };
   writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
   try {
@@ -94,14 +97,29 @@ test('loop mode: coding on Paperclip is reviewed there; issue-miner skips its ow
     // One Paperclip task, with the review policy; no local review session.
     assert.equal(Object.keys(real.tasks).length, 1);
     assert.deepEqual(real.tasks.t1.executionPolicy.stages.map((s) => s.type), ['review']);
-    assert.match(real.tasks.t1.description, /## If you are the reviewer[\s\S]*STAGE: REVIEW/);
+    assert.match(real.tasks.t1.description, /## Reviewer: how to review this round[\s\S]*STAGE: REVIEW/);
     assert.ok(!t.stagesSeen().some((s) => /^STAGE: (CODING|REVIEW)/.test(s)), 'neither coding nor review ran locally');
     const events = readFileSync(join(t.state, 'events.jsonl'), 'utf8');
     assert.match(events, /review skipped: Paperclip's review loop already approved [0-9a-f]{7}/);
-    assert.equal(lc.reviewSummary, 'clean (paperclip review loop)');
+    assert.equal(lc.reviewSummary, summary);
+    if (finalFinding) {
+      // The final fix ran on Paperclip (its loop reviewed it): no second final review here.
+      assert.equal(t.stagesSeen().filter((s) => /^STAGE: FINAL REVIEW/.test(s)).length, 1, 'one local final review');
+      assert.equal((events.match(/review skipped: Paperclip's review loop already approved/g) ?? []).length, 2);
+      assert.ok(lc.history.some((h) => h.state === 'final-fixing'));
+    }
     assert.ok(git(lc.worktreePath, 'log', '--oneline').includes('feat: cart (paperclip)'), 'the agent\'s commit came back');
   } finally {
     real.server.close();
     rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
-});
+}
+
+test('loop mode: coding on Paperclip is reviewed there; issue-miner skips its own review of that head, then PR and QA as usual', () =>
+  runLoop({ reviewDoc: true, summary: 'Approved by the Paperclip review loop: clean (paperclip review loop)' }));
+
+test('loop mode: no review document from the reviewer (the review file was set aside) still counts as approved', () =>
+  runLoop({ reviewDoc: false, summary: 'Approved by the Paperclip review loop.' }));
+
+test('loop mode: a final fix round on Paperclip is not reviewed a second time by the final re-review', () =>
+  runLoop({ reviewDoc: true, summary: 'Approved by the Paperclip review loop: clean (paperclip review loop)', finalFinding: true }));

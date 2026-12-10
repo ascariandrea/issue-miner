@@ -3,10 +3,10 @@
 // the reviewer so it does not run them again.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkCommands, runChecks, checkFindings, describeChecks, checksPassedLines } from '../lib/checks.js';
+import { checkCommands, runChecks, checkFindings, describeChecks, checksPassedLines, installCommand } from '../lib/checks.js';
 import { buildReviewPrompt, buildReReviewPrompt } from '../lib/prompt.js';
 import { setup, waitFor, sh } from './helpers/e2e.mjs';
 
@@ -68,4 +68,15 @@ test('e2e: checks fail after coding → fixing (no review), pass after the fix �
   assert.match(events, /checks failed: .* → fixing \(round 1\), no review on a red tree/);
   assert.match(events, /checks passed/);
   rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('installCommand: auto from the lockfile, off, a command, per repo dir', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'checks-install-'));
+  assert.equal(installCommand({}, '/r/shop', dir), null, 'no lockfile, nothing to install');
+  writeFileSync(join(dir, 'pnpm-lock.yaml'), '');
+  assert.equal(installCommand({}, '/r/shop', dir), 'pnpm install --frozen-lockfile --prefer-offline');
+  assert.equal(installCommand({ checks: { install: false } }, '/r/shop', dir), null);
+  assert.equal(installCommand({ checks: { install: 'make deps' } }, '/r/shop', dir), 'make deps');
+  assert.equal(installCommand({ checks: { install: { shop: 'pnpm i', '*': false } } }, '/r/shop', dir), 'pnpm i');
+  assert.equal(installCommand({ checks: { install: { shop: 'pnpm i', '*': false } } }, '/r/api', dir), null);
 });
