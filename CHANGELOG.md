@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- QA results: a run with scenarios blocked by the environment and no real failure is BLOCKED (never posted on the PR; the job says to fix the env and re-run), whatever the agent graded it. NOT TESTABLE gaps alone stay PARTIAL. `qa-comment` refuses while the run's own `--comment` post is pending or done (`--force` posts again), and `jobs` shows the PR comment as pending / posted / failed.
+
 - Home folder: installed as a package, `config.json`, `.env` and `state/` live in `~/.issue-miner/` (`ISSUE_MINER_HOME` overrides); a clone keeps them in the clone. `issue-miner init` creates them, `init --launchd` writes the macOS background job. Own QA adapters can sit in `adapters/<name>/` next to `config.json`.
 - Approving a plan or moving an issue by hand is logged with where it came from (TUI or shell).
 - A PR counts as an issue's own only by its title, head branch or a closing keyword ("Fixes ENG-1"), not a bare mention in its body. `reconcile` no longer marks an issue that never reached a PR stage merged from a search hit; `set-pr <ID> --clear` detaches a wrong PR.
