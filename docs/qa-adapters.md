@@ -91,7 +91,7 @@ For adapters that create a per-branch environment when a PR has none. issue-mine
 | `deleteEnv(env)` | `{ ok, out }`. |
 | `envDeleteHint(env)` | The command a person runs to delete it, shown in job results. |
 | `provisionFailureReason(env, rc, logText, cfg)` | Why provisioning failed, for the feed. |
-| `waitEnvReady(env, cfg, log)` | Async; `{ ok, hosts?, reason? }`. E.g. wait for DNS. |
+| `waitEnvReady(env, cfg, log, ctx)` | Async; `{ ok, hosts?, reason? }`. E.g. wait for DNS. `ctx`: `{ brief, prUrl, ours, deps(msg) }` (the run's brief and PR, whether issue-miner created the env, and a logger for `deps` events). |
 | `envRunArgs(env, pendingArgs)` | The run args for the new env. |
 | `canRedeploy(lc)` / `redeployArgs(lastArgs)` | After a QA fix: redeploy the env and re-run with the same brief instead of a new briefing. |
 
