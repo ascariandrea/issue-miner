@@ -217,6 +217,27 @@ test('watch --only --until handoff exits 10 with a RESULT line at pr-open; wait 
   rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
+test('watch: a failing Linear poll does not stop local work (a stage waiting for a slot is still launched)', async () => {
+  const t = setup();
+  t.cli('start', 'ENG-1');
+  await waitFor(() => (t.lifecycle().state === 'pr-open' ? true : null), 60_000, 'ENG-1 pr-open');
+  // Let ENG-1's last on-exit finish writing, then put it back in review, waiting for a slot
+  // (what a slow runner hit: the stage that ended while slots were full).
+  await waitFor(() => (!readdirSync(join(t.state, 'active')).some((f) => f.endsWith('.json')) ? true : null), 30_000, 'no active session');
+  const file = join(t.state, 'lifecycle.json');
+  const all = JSON.parse(readFileSync(file, 'utf8'));
+  all['ENG-1'] = { ...all['ENG-1'], state: 'reviewing', awaitingSlot: true, session: null };
+  writeFileSync(file, JSON.stringify(all, null, 2));
+  // LINEAR_API_KEY is 'test': every Linear poll fails. Only the watch loop relaunches a slot waiter.
+  const res = spawnSync('node', [BIN, 'watch', '--only', 'eng-1', '--until', 'handoff', '--interval', '1', '--no-notify'], {
+    cwd: PKG, env: { ...t.env, LINEAR_API_KEY: 'lin_api_invalid' }, encoding: 'utf8', timeout: 60_000,
+  });
+  assert.equal(res.status, 10, `${res.stdout}\n${res.stderr}`);
+  assert.match(res.stderr, /Linear poll failed \(local work goes on\)/);
+  assert.match(res.stdout, /^RESULT ENG-1 pr-ready state=pr-open/m);
+  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
 test('fair slots: the next stage of an in-flight issue yields its slot to the issue waiting longest', async () => {
   const t = setup({ extraConfig: { maxConcurrent: 1 } });
   t.cli('start', 'ENG-1');
@@ -514,5 +535,20 @@ test('QA waits while the PR\'s CI runs, and starts once it is green', async () =
   writeFileSync(join(t.root, 'ci'), 'pass');
   t.cli('start', 'ENG-1');
   await waitFor(() => (t.lifecycle().qa?.verdict ? true : null), 60_000, 'QA ran', () => stateDump(t.state));
+  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('QA briefing "blocked": a precondition the test env lacks stops QA before any env or run', async () => {
+  const t = setup({ extraEnv: { FAKE_QA_BRIEF: JSON.stringify({ mode: 'blocked', reason: 'the refusal email needs its template env var', needs: ['NOTIFY_TEMPLATE=… in api/deploy/qa.env'] }) } });
+  t.cli('start', 'ENG-1');
+  const lc = await waitFor(() => {
+    const cur = t.lifecycle();
+    return cur.state === 'pr-open' && cur.qa?.verdict === 'BLOCKED' ? cur : null;
+  }, 60_000, 'pr-open with QA BLOCKED', () => stateDump(t.state));
+  assert.equal(lc.qa.beforeRun, true);
+  assert.match(lc.attention, /E2E QA blocked before any env was created: the refusal email needs its template env var \(needs: NOTIFY_TEMPLATE=… in api\/deploy\/qa\.env\)/);
+  assert.ok(!existsSync(join(t.root, 'qa-runs')), 'no QA run');
+  assert.ok(!lc.history.some((h) => ['qa-provisioning', 'qa-running'].includes(h.state)));
+  assert.ok(!existsSync(join(t.root, 'gh-ready')), 'the PR stays a draft');
   rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });

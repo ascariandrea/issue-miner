@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- QA briefing can answer "blocked" (a precondition such as an env var or flag the test env will not have): QA stops before creating an env or starting a run.
+- `watch`: a failing Linear poll no longer skips the tick's local work (stages waiting for a slot, PR reconcile, CI waits).
+
 - Paperclip tasks carry only their stage's instructions: the shared rules (setup, branch, documents, finishing, roles) live in an `issue-miner-task` skill issue-miner keeps up to date and attaches to its agents (`paperclip.skill`).
 
 - Checks install the worktree's dependencies first (`checks.install`, default `auto` from the lockfile): a branch whose checks span the whole workspace no longer fails on apps the coding agent never installed.

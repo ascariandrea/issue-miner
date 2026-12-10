@@ -159,7 +159,7 @@ Run either `watch` or the background job, not both: two pollers would race on th
 
 With `qa.enabled`, every PR gets an end-to-end QA run before it is handed to you:
 
-1. **qa-briefing:** a session reads the PR and the issue and writes a brief (the scenarios to verify).
+1. **qa-briefing:** a session reads the PR and the issue and writes a brief (the scenarios to verify). It first checks the preconditions the scenarios that matter need (env vars, feature flags, templates, secrets) against the PR branch's deploy config; when one is missing and the QA run cannot provide it, it answers "blocked" with what is needed, and QA stops there, before any env is created or run started (the issue goes to `pr-open` with that reason; the PR stays a draft).
 2. **qa-provisioning** (optional): the adapter creates an environment for the branch and waits until it is ready.
 3. **qa-running:** the adapter's QA run, detached (it may take an hour). Its output ends with a verdict line and a report.
 4. **qa-fixing** on `FAIL`: a session fixes what QA found and pushes, and QA runs again, up to `qa.maxQaRounds`.
