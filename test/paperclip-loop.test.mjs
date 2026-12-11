@@ -280,3 +280,73 @@ test('an agent without the skill ("Unknown skill"): later tasks inline the rules
   assert.match(fake.tasks.t3.description, /Follow your `issue-miner-task` skill/);
   globalThis.fetch = base;
 });
+
+/** Wrap the fake API: `extra(path, method)` answers a request (an object) or passes it on (undefined). */
+function withRoutes(extra) {
+  const base = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    const path = new URL(url).pathname.replace(/^\/api/, '');
+    const out = extra(path, opts.method ?? 'GET', opts.body ? JSON.parse(opts.body) : undefined);
+    return out === undefined ? base(url, opts) : { ok: true, status: 200, text: async () => JSON.stringify(out) };
+  };
+  return () => { globalThis.fetch = base; };
+}
+
+test('a task Paperclip itself blocked (runs that cannot start) is put back to todo and retried, not given up', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'blocked' }]);
+  const later = () => new Date(Date.now() + 1000).toISOString();
+  let retried = false;
+  const restore = withRoutes((path, method, body) => {
+    // The retry (back to todo) works: the agent then finishes.
+    if (path === '/issues/t1' && method === 'PATCH' && body?.comment?.includes('retrying')) retried = true;
+    if (path === '/issues/t1' && method === 'GET' && retried) return { ...fake.tasks.t1, status: 'done' };
+    if (/\/issues\/t1\/comments$/.test(path)) return [{ createdAt: later(), authorAgentId: null, authorUserId: null, body: 'Paperclip tried to continue this task again, but it still could not continue.' }];
+    if (/\/issues\/t1\/runs$/.test(path)) return [{ id: 'run9', status: 'failed', createdAt: later() }];
+    if (/\/heartbeat-runs\/run9$/.test(path)) return { errorCode: 'setup_failed', error: 'Project is private and the actor is not an access member.' };
+    return undefined;
+  });
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-20: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-20', run: 'r1', stage: 'coding' });
+  const lines = [];
+  const rc = await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-20', run: 'r1', ...quiet, log: (m) => lines.push(m) });
+  restore();
+  assert.equal(rc, 0, 'the retry went through');
+  assert.ok(lines.some((l) => /blocked by Paperclip, not the agent \(setup_failed: Project is private/.test(l)), lines.join('\n'));
+  const unblock = fake.calls.find((c) => c.method === 'PATCH' && c.body?.status === 'todo' && /retrying/.test(c.body.comment ?? ''));
+  assert.ok(unblock, 'back to todo with a comment');
+  assert.ok(fake.calls.some((c) => c.method === 'POST' && c.path === '/agents/fse-id/wakeup'), 'executor woken');
+});
+
+test('a task the agent blocked this round (it said why) ends the round, with its reason in the log', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'blocked' }]);
+  const restore = withRoutes((path) => {
+    if (/\/issues\/t1\/comments$/.test(path)) return [
+      { createdAt: '2020-01-01T00:00:00Z', authorAgentId: 'fse-id', body: 'an old block from an earlier round' },
+      { createdAt: new Date(Date.now() + 1000).toISOString(), authorAgentId: 'fse-id', body: 'Blocked: the Linear scope\nexcludes web/.' },
+    ];
+    return undefined;
+  });
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-21: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-21', run: 'r1', stage: 'coding' });
+  const lines = [];
+  const rc = await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-21', run: 'r1', ...quiet, log: (m) => lines.push(m) });
+  restore();
+  assert.equal(rc, 1);
+  assert.ok(lines.some((l) => /blocked by the agent: Blocked: the Linear scope excludes web\/\./.test(l)), lines.join('\n'));
+  assert.ok(!fake.calls.some((c) => c.method === 'PATCH' && /retrying/.test(c.body?.comment ?? '')), 'no retry');
+});
+
+test('a retry on a task left blocked from an earlier round reopens it with the new round', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'done' }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-22: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-22', run: 'r1', stage: 'coding' });
+  fake.tasks.t1.status = 'blocked';
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-22: x\ncode it again', reviewPrompt: 'review it', identifier: 'ENG-22', run: 'r2', stage: 'coding' });
+  const reopen = fake.calls.filter((c) => c.method === 'PATCH' && c.body?.reopen).pop();
+  assert.equal(reopen.body.status, 'todo');
+  assert.match(reopen.body.comment, /round 2: coding/);
+  assert.match(reopen.body.description, /code it again/);
+});
