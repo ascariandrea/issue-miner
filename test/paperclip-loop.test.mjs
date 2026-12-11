@@ -436,3 +436,18 @@ test('paperclip-reattach: refuses a run whose waiter already ended; --max-rounds
   assert.match(r.stdout + r.stderr, /run zz9 has no live waiter \(it ended\); `issue-miner start ENG-60` retries the stage/);
   assert.match(run('ENG-60', '--max-rounds', 'x').stdout + run('ENG-60', '--max-rounds', 'x').stderr, /Usage: issue-miner paperclip-reattach/);
 });
+
+test('a local branch behind origin (a remote round pushed more) is fast-forwarded, not pushed', async () => {
+  const { work, origin } = repo();
+  sh(work, 'push', '-q', 'origin', 'feature/eng-1');
+  const other = join(mkdtempSync(join(tmpdir(), 'pc-loop-other-')), 'o');
+  spawnSync('git', ['clone', '-q', '-b', 'feature/eng-1', origin, other]);
+  sh(other, 'config', 'user.email', 't@t'); sh(other, 'config', 'user.name', 't');
+  writeFileSync(join(other, 'b.txt'), 'b\n'); sh(other, 'add', '.'); sh(other, 'commit', '-qm', 'remote round'); sh(other, 'push', '-q', 'origin', 'feature/eng-1');
+  const remoteHead = sh(other, 'rev-parse', 'HEAD');
+  fakePaperclip([{ status: 'done' }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-70: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-70', run: 'r1', stage: 'coding' });
+  assert.equal(sh(work, 'rev-parse', 'HEAD'), remoteHead, 'caught up with origin');
+  assert.equal(sh(origin, 'rev-parse', 'feature/eng-1'), remoteHead, 'origin untouched');
+});
