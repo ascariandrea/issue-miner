@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- `advance <ID> qa-briefing --force`: QA runs again on the same target even if its last run there was BLOCKED and nothing looks changed (a fix outside what the QA adapter can see, e.g. shared infra); the adapter gets `lc.qaForceTarget` for that one run and no fallback target is tried.
+
 - `issue-miner paperclip-reattach <ID> [--max-rounds N]`: swap a running Paperclip stage's waiter for one on the current code (no on-exit, the task untouched) and raise the issue's review-round limit; the limit is now read on every poll.
 
 - Paperclip: the shared task rules ask for one root install with the lockfile (no partial installs first) and `pnpm exec` / `pnpm dlx` instead of `npx` in pnpm repos.
