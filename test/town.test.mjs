@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const state = mkdtempSync(join(tmpdir(), 'issue-miner-town-'));
 process.env.ISSUE_MINER_STATE_DIR = state;
-const { townEvent, foldTown, townData, shortNote, startTownServer } = await import('../lib/town.js');
+const { townEvent, foldTown, townData, townSummary, shortNote, startTownServer } = await import('../lib/town.js');
 
 const at = (min) => new Date(Date.UTC(2026, 11, 11, 10, 0) + min * 60_000).toISOString();
 const raw = (min, id, type, msg, extra = {}) => ({ at: at(min), id, type, msg, ...extra });
@@ -25,6 +25,7 @@ test('townEvent: states, launches (agent from the message), QA runs, attention, 
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'PR opened: https://github.com/o/r/pull/1')).k, 'pr');
   assert.deepEqual(townEvent(raw(0, 'ENG-1', 'info', 'Paperclip: WER-1 is with reviewer', { handoff: 'reviewer' })), { t: at(0), id: 'ENG-1', k: 'handoff', agent: 'reviewer' });
   assert.equal(townEvent(raw(0, 'job-qa-1', 'state', 'x', { from: 'a', to: 'b' })), null);
+  assert.equal(townEvent(raw(0, 'usage', 'attention', 'new sessions on hold')), null, 'a global note is not an issue');
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'tree pulled to the PR head')), null);
 });
 
@@ -51,19 +52,19 @@ test('foldTown: a stage change ends the session of another stage; attention ends
 test('townData: issues still in play are seeded at the window start; ones that ended before it are left out', () => {
   const path = join(state, 'ev1.jsonl');
   writeFileSync(path, [
-    raw(-600, 'OLD', 'state', '', { from: 'pr-open', to: 'merged' }),
-    raw(-500, 'WAIT', 'state', '', { from: 'coding', to: 'pr-open' }),
-    raw(-400, 'BUSY', 'state', '', { from: null, to: 'coding' }), raw(-399, 'BUSY', 'launch', 'coding session started (engineer, pid 1)'),
-    raw(-300, 'ENDED', 'state', '', { from: 'pr-open', to: 'merged' }), raw(10, 'ENDED', 'state', '', { from: 'merged', to: 'released' }),
-    raw(20, 'NEW', 'state', '', { from: null, to: 'triaging' }),
+    raw(-600, 'ENG-11', 'state', '', { from: 'pr-open', to: 'merged' }),
+    raw(-500, 'ENG-12', 'state', '', { from: 'coding', to: 'pr-open' }),
+    raw(-400, 'ENG-13', 'state', '', { from: null, to: 'coding' }), raw(-399, 'ENG-13', 'launch', 'coding session started (engineer, pid 1)'),
+    raw(-300, 'ENG-14', 'state', '', { from: 'pr-open', to: 'merged' }), raw(10, 'ENG-14', 'state', '', { from: 'merged', to: 'released' }),
+    raw(20, 'ENG-15', 'state', '', { from: null, to: 'triaging' }),
   ].map((e) => JSON.stringify(e)).join('\n') + '\n{torn');
-  const d = townData({ hours: 2, now: Date.parse(at(60)), path, lifecycle: { WAIT: { state: 'pr-open', title: 'Wait for it' }, BUSY: { state: 'coding' }, OLD: { state: 'merged' }, ENDED: { state: 'released' }, NEW: { state: 'triaging' } } });
+  const d = townData({ hours: 2, now: Date.parse(at(60)), path, lifecycle: { 'ENG-12': { state: 'pr-open', title: 'Wait for it' }, 'ENG-13': { state: 'coding' }, 'ENG-11': { state: 'merged' }, 'ENG-14': { state: 'released' }, 'ENG-15': { state: 'triaging' } } });
   const seeded = new Set(d.seed.map((e) => e.id));
-  assert.deepEqual([...seeded].sort(), ['BUSY', 'ENDED', 'WAIT']);
-  assert.ok(d.seed.some((e) => e.id === 'BUSY' && e.k === 'launch' && e.agent === 'engineer'));
-  assert.deepEqual(d.events.map((e) => e.id), ['ENDED', 'NEW']);
-  assert.equal(d.titles.WAIT, 'Wait for it');
-  assert.ok(!('OLD' in d.titles));
+  assert.deepEqual([...seeded].sort(), ['ENG-12', 'ENG-13', 'ENG-14']);
+  assert.ok(d.seed.some((e) => e.id === 'ENG-13' && e.k === 'launch' && e.agent === 'engineer'));
+  assert.deepEqual(d.events.map((e) => e.id), ['ENG-14', 'ENG-15']);
+  assert.equal(d.titles['ENG-12'], 'Wait for it');
+  assert.ok(!('ENG-11' in d.titles));
 });
 
 test('server: page, data, 404 outside the page folder, and new events pushed on the stream', async () => {
@@ -154,4 +155,31 @@ test('issueDetails: the release block while a release is followed, agentStage fo
   assert.equal(issueDetails('ENG-7', { state: 'release-waiting', attention: 'stuck — `issue-miner advance ENG-7 released` if not' }).attention, 'stuck — issue-miner advance ENG-7 released if not');
   assert.equal(issueDetails('ENG-8', { state: 'pr-open', release: rel }).release, null, 'only in release states');
   assert.equal(issueDetails('ENG-9', { state: 'coding' }).agentStage, true);
+});
+
+test('townSummary: needs-you, in flight, PRs, slots and the usage gate (a break until the 5h reset)', () => {
+  const path = join(state, 'ev-sum.jsonl');
+  writeFileSync(path, [
+    raw(-30, 'ENG-21', 'state', '', { from: 'pr-open', to: 'merged' }),
+    raw(-20, 'ENG-22', 'state', '', { from: 'coding', to: 'pr-open' }),
+  ].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  const now = Date.parse(at(0)), sec = Math.floor(now / 1000);
+  const lifecycle = {
+    'ENG-21': { state: 'merged' },
+    'ENG-22': { state: 'pr-open', prUrl: 'https://example.test/pr/1', attention: 'final review: 1 finding(s) left', title: 'Fix it' },
+    'ENG-23': { state: 'coding', awaitingSlot: true },
+    'ENG-24': { state: 'released' },
+  };
+  const usage = { fiveHour: { pct: 96, resetsAt: sec + 3600 }, sevenDay: { pct: 40, resetsAt: sec + 86400 }, at: now, source: 'test' };
+  const s = townSummary({ now, path, lifecycle, cfg: { maxConcurrent: 3, usageGate: { enabled: true, fiveHour: 90, sevenDay: 95 } }, usage });
+  assert.equal(s.inFlight, 2, 'merged and released are done');
+  assert.equal(s.prsOpen, 1);
+  assert.deepEqual(s.slots, { active: 0, max: 3, waiting: 1 });
+  assert.deepEqual(s.needsYou.map((x) => x.id), ['ENG-22']);
+  assert.deepEqual(s.limits, { fiveHour: 90, sevenDay: 95 });
+  assert.equal(s.usage.fiveHour.resetsAt, (sec + 3600) * 1000);
+  assert.ok(s.gate && s.gate.resumesAt === (sec + 3600) * 1000, 'held until the 5h window resets');
+  const calm = townSummary({ now, path, lifecycle, cfg: { maxConcurrent: 3 }, usage: { ...usage, fiveHour: { pct: 20, resetsAt: sec + 3600 } } });
+  assert.equal(calm.gate, null);
+  assert.equal(calm.week.merged, 1);
 });
