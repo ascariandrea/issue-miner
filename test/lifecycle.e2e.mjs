@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync, readFileSync, readdirSync, existsSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup, sh, waitFor, stateDump, BIN, PKG } from './helpers/e2e.mjs';
+import { setup, sh, waitFor, stateDump, BIN, PKG, removeRoot } from './helpers/e2e.mjs';
 
 test('full lifecycle runs unattended through QA fail → fix → pass', async () => {
   const t = setup();
@@ -57,7 +57,7 @@ test('full lifecycle runs unattended through QA fail → fix → pass', async ()
   assert.match(summary, /PRs opened \(1\)\s+demo#1\s+https:\/\/github\.com\/acme\/demo\/pull\/1/);
   assert.match(summary, /Linear issues \(1 worked on[\s\S]*ENG-1\s+https:\/\/linear\.app\/x\/issue\/ENG-1[\s\S]*PR demo#1 · QA PASS/);
   assert.ok(readdirSync(join(t.state, 'summaries')).some((f) => f.endsWith('.md')), 'markdown summary saved');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('a PR closed without merging: reconcile moves the issue to closed and cleans up', async () => {
@@ -72,7 +72,7 @@ test('a PR closed without merging: reconcile moves the issue to closed and clean
   assert.match(res.stdout, /ENG-1: pr-open → closed/);
   assert.equal(t.lifecycle().state, 'closed');
   assert.equal(existsSync(wt), false, 'worktree removed');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('reconcile drops a queue entry of an issue already tracked, keeps the others', async () => {
@@ -90,7 +90,7 @@ test('reconcile drops a queue entry of an issue already tracked, keeps the other
   const ids = JSON.parse(readFileSync(queuePath, 'utf8')).items.map((i) => i.identifier);
   assert.deepEqual(ids, ['ENG-2'], 'the untracked one stays queued');
   assert.equal(t.lifecycle().state, 'pr-open');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('plan gate waits for approval; a crashing stage halts and asks for a human', async () => {
@@ -111,7 +111,7 @@ test('plan gate waits for approval; a crashing stage halts and asks for a human'
   assert.match(lc.attention, /reviewing session exited with code 1/);
   assert.deepEqual(t.stagesSeen(), ['STAGE: PLANNING', 'STAGE: CODING', 'STAGE: REVIEW  (round 0)']);
   assert.equal(existsSync(join(t.state, 'active', 'ENG-1.json')), false, 'slot freed');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 for (const [verdict, posted] of [['BLOCKED', false], ['ERROR', false], ['PASS', true]]) {
@@ -123,7 +123,7 @@ for (const [verdict, posted] of [['BLOCKED', false], ['ERROR', false], ['PASS', 
     const events = readFileSync(join(t.state, 'events.jsonl'), 'utf8');
     assert.equal(/posting the QA result/.test(events), posted);
     if (!posted) assert.ok(lc.attention, 'needs you');
-    rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeRoot(t.root);
   });
 }
 
@@ -155,7 +155,7 @@ for (const [verdict, expected] of [['already-done', 'done'], ['on-hold', 'on-hol
       assert.match(prompt, /Do NOT write to Linear/);
     }
     if (verdict === 'already-done') assert.match(t.cli('summary', '--since', '1h'), /Closed as already done \(1\)\s+ENG-1/);
-    rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeRoot(t.root);
   });
 }
 
@@ -175,7 +175,7 @@ test('watch --only drives one issue, ignores the rest, and exits when it lands',
   assert.equal(t.lifecycle().state, 'done');
   const all = JSON.parse(readFileSync(join(t.state, 'lifecycle.json'), 'utf8'));
   assert.equal(all['ENG-2'], undefined, 'the other issue never started');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('watch --only stops once the issue waits on a person (PR open after QA), not only on merge', async () => {
@@ -187,7 +187,7 @@ test('watch --only stops once the issue waits on a person (PR open after QA), no
   assert.equal(res.status, 0, `${res.stdout.slice(-3000)}\n${stateDump(t.state)}`);
   assert.match(res.stdout, /ENG-1 waiting on you \(pr-open, QA PASS\) — stopping\./);
   assert.equal(t.lifecycle().state, 'pr-open', 'still open: nothing was merged');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('watch --only --until handoff exits 10 with a RESULT line at pr-open; wait agrees; --help never runs watch', async () => {
@@ -214,7 +214,7 @@ test('watch --only --until handoff exits 10 with a RESULT line at pr-open; wait 
   assert.match(help.stdout, /Commands:/);
   assert.doesNotMatch(help.stdout, /issue-miner watch\s+team=/, 'no watch started');
   assert.equal(spawnSync('node', [BIN, 'watch', '--until', 'pr-open'], { cwd: PKG, env: t.env, encoding: 'utf8' }).status, 1, '--until needs --only');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('watch: a failing Linear poll does not stop local work (a stage waiting for a slot is still launched)', async () => {
@@ -235,7 +235,7 @@ test('watch: a failing Linear poll does not stop local work (a stage waiting for
   assert.equal(res.status, 10, `${res.stdout}\n${res.stderr}`);
   assert.match(res.stderr, /Linear poll failed \(local work goes on\)/);
   assert.match(res.stdout, /^RESULT ENG-1 pr-ready state=pr-open/m);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('fair slots: the next stage of an in-flight issue yields its slot to the issue waiting longest', async () => {
@@ -272,7 +272,7 @@ test('fair slots: the next stage of an in-flight issue yields its slot to the is
   }, 60_000, 'ENG-3 yields to ENG-2, which starts');
   assert.match(events, /"id":"ENG-2","type":"launch","msg":"coding session started/);
   // ENG-2 / ENG-3 keep running their stages in the background: a leftover temp dir is fine.
-  try { rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* still being written */ }
+  try { removeRoot(t.root); } catch { /* still being written */ }
 });
 
 test('unfinished work: triage resumes the existing branch instead of starting over', async () => {
@@ -301,7 +301,7 @@ test('unfinished work: triage resumes the existing branch instead of starting ov
   assert.match(review, /push with `git push origin HEAD:feature\/existing-work`/);
   const prompt = review;
   assert.match(prompt, /already holds work started earlier/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 // A PR head the job can check out: feature/eng-1 with one commit on top of main.
@@ -368,7 +368,7 @@ test('qa job: briefing then the QA command, verdict reported; no Linear issue in
   assert.equal(job.kind, 'qa');
   assert.equal(job.result.verdict, 'FAIL');
   assert.match(t.cli('jobs'), /job-qa-demo-1-.* FAIL/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('only the current session advances the issue: old or moved-on sessions exiting are ignored', async () => {
@@ -391,7 +391,7 @@ test('only the current session advances the issue: old or moved-on sessions exit
   assert.match(events(), /an old session \(launched before run tokens\) exited/);
   assert.match(events(), /the final-reviewing session exited, but the issue moved to pr-open while it ran — exit \(rc=0\) ignored/);
   assert.equal(readFileSync(t.runs, 'utf8').trim().split('\n').length, 2, 'no extra QA run');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('usage gate: near the 5h limit, the next stage waits instead of starting', async () => {
@@ -409,7 +409,7 @@ test('usage gate: near the 5h limit, the next stage waits instead of starting', 
   assert.match(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /reviewing held: Claude usage 5h window at 93% \(limit 90%\) until/);
   assert.match(spawnSync('node', [BIN, 'status'], { cwd: PKG, env, encoding: 'utf8' }).stdout, /⏸ new sessions on hold: 5h window at 93%/);
   assert.equal(lc.state, 'reviewing');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('after a fix round the review is a narrow follow-up: previous findings + fix commits only', async () => {
@@ -425,7 +425,7 @@ test('after a fix round the review is a narrow follow-up: previous findings + fi
   assert.match(prompts.find((p) => p.includes('STAGE: REVIEW  (round 0)')), /Run the \/code-review skill at high effort/);
   const events = readFileSync(join(t.state, 'events.jsonl'), 'utf8');
   assert.match(events, /reviewing \(re-reviewing\) session started/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('a session stopped by the Claude plan limit waits for the reset instead of needing you', async () => {
@@ -434,7 +434,7 @@ test('a session stopped by the Claude plan limit waits for the reset instead of 
   const lc = await waitFor(() => (t.lifecycle().state === 'reviewing' && t.lifecycle().awaitingSlot ? t.lifecycle() : null), 30_000, 'reviewing awaiting the reset');
   assert.equal(lc.attention ?? null, null, 'not "needs you"');
   assert.match(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /the reviewing session stopped on the Claude plan limit \(5-hour limit · resets 12:20pm \(Europe\/Rome\)\) — the stage starts again after the reset/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('the PR is opened as a draft and marked ready only once QA passes', async () => {
@@ -445,7 +445,7 @@ test('the PR is opened as a draft and marked ready only once QA passes', async (
   assert.match(openPr, /Required: open it as a DRAFT \(`gh pr create --draft …`\)/);
   assert.equal(readFileSync(join(t.root, 'gh-ready'), 'utf8').trim(), 'pr ready https://github.com/acme/demo/pull/1');
   assert.match(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /PR marked ready for review \(E2E QA passed\)/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('a QA that does not pass leaves the PR a draft', async () => {
@@ -453,7 +453,7 @@ test('a QA that does not pass leaves the PR a draft', async () => {
   t.cli('start');
   await waitFor(() => (t.lifecycle().state === 'pr-open' && t.lifecycle().qa?.verdict === 'BLOCKED' ? true : null), 60_000, 'pr-open BLOCKED');
   assert.equal(existsSync(join(t.root, 'gh-ready')), false, 'never marked ready');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('with QA off the PR is not opened as a draft', async () => {
@@ -462,7 +462,7 @@ test('with QA off the PR is not opened as a draft', async () => {
   await waitFor(() => (t.lifecycle().state === 'pr-open' ? true : null), 60_000, 'pr-open');
   const openPr = readFileSync(join(t.root, 'all-prompts.txt'), 'utf8').split('=====\n').find((p) => p.includes('STAGE: OPEN PR'));
   assert.doesNotMatch(openPr, /DRAFT/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('re-triage resuming the issue\'s own branch that was never pushed carries on in its worktree', async () => {
@@ -473,7 +473,7 @@ test('re-triage resuming the issue\'s own branch that was never pushed carries o
   assert.equal(lc.branch, 'feature/eng-1');
   assert.equal(lc.pushBranch ?? null, null);
   assert.doesNotMatch(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /cannot resume/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('QA is not run again on a PR head it already gave a verdict for, unless forced', async () => {
@@ -497,7 +497,7 @@ test('QA is not run again on a PR head it already gave a verdict for, unless for
   t.cli('advance', 'ENG-1', 'qa-briefing');
   t.cli('start', 'ENG-1', '--force');
   await waitFor(() => (runs() === 2 && t.lifecycle().state === 'pr-open' ? true : null), 60_000, 'forced QA run');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('QA waits for the PR\'s CI: red CI goes back to a fix round with the failed checks as the finding, then QA runs on green', async () => {
@@ -520,7 +520,7 @@ test('QA waits for the PR\'s CI: red CI goes back to a fix round with the failed
   // The follow-up review after the fix checks the CI finding (its "previous findings").
   assert.match(prompts, /Previous findings:\n- \[blocking\] \? — The PR's CI fails on its head [0-9a-f]{7}: ci \/ test \(https:\/\/github\.com\/acme\/demo\/actions\/runs\/42\/job\/7\)/);
   assert.match(prompts, /gh run view 42 -R acme\/demo --log-failed/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('QA waits while the PR\'s CI runs, and starts once it is green', async () => {
@@ -535,7 +535,7 @@ test('QA waits while the PR\'s CI runs, and starts once it is green', async () =
   writeFileSync(join(t.root, 'ci'), 'pass');
   t.cli('start', 'ENG-1');
   await waitFor(() => (t.lifecycle().qa?.verdict ? true : null), 60_000, 'QA ran', () => stateDump(t.state));
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('QA briefing "blocked": a precondition the test env lacks stops QA before any env or run', async () => {
@@ -550,5 +550,5 @@ test('QA briefing "blocked": a precondition the test env lacks stops QA before a
   assert.ok(!existsSync(join(t.root, 'qa-runs')), 'no QA run');
   assert.ok(!lc.history.some((h) => ['qa-provisioning', 'qa-running'].includes(h.state)));
   assert.ok(!existsSync(join(t.root, 'gh-ready')), 'the PR stays a draft');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });

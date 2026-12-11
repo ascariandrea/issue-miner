@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findDrift, sessionResult } from '../lib/supervisor.js';
-import { setup, waitFor } from './helpers/e2e.mjs';
+import { setup, waitFor, removeRoot } from './helpers/e2e.mjs';
 
 const now = Date.parse('2026-01-01T12:00:00Z');
 const ago = (min) => new Date(now - min * 60_000).toISOString();
@@ -75,7 +75,7 @@ test('e2e: the coding wrapper dies before on-exit → supervise advances the iss
   assert.ok(lc.history.map((h) => h.state).includes('reviewing'));
   assert.match(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /supervisor: the coding session ended \(cleanly\) but its on-exit never ran/);
   assert.match(t.cli('supervise'), /Nothing stuck/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('drift: an agent stage alive far longer than stageMaxMin is flagged once', async () => {

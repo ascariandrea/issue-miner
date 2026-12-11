@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkCommands, runChecks, checkFindings, describeChecks, checksPassedLines, installCommand } from '../lib/checks.js';
 import { buildReviewPrompt, buildReReviewPrompt } from '../lib/prompt.js';
-import { setup, waitFor, sh } from './helpers/e2e.mjs';
+import { setup, waitFor, sh, removeRoot } from './helpers/e2e.mjs';
 
 test('checks: per-repo commands, "*" fallback, off when disabled', () => {
   const cfg = { checks: { enabled: true, commands: { api: ['pnpm lint'], '*': ['make test'] } } };
@@ -67,7 +67,7 @@ test('e2e: checks fail after coding → fixing (no review), pass after the fix �
   const events = readFileSync(join(t.state, 'events.jsonl'), 'utf8');
   assert.match(events, /checks failed: .* → fixing \(round 1\), no review on a red tree/);
   assert.match(events, /checks passed/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('installCommand: auto from the lockfile, off, a command, per repo dir', () => {

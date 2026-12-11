@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setup } from './helpers/e2e.mjs';
+import { setup, removeRoot } from './helpers/e2e.mjs';
 
 test('logs --qa shows the QA agent session next to the run log; -f ends with the run', () => {
   const runs = mkdtempSync(join(tmpdir(), 'im-qa-runs-'));
@@ -38,6 +38,6 @@ test('logs --qa shows the QA agent session next to the run log; -f ends with the
   assert.match(done.stdout, /Checking the newsletter flow\./);
   assert.doesNotMatch(done.stdout, /following the QA/);
   assert.match(done.stdout, /QA already over: PASS/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
   rmSync(runs, { recursive: true, force: true });
 });

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup, waitFor, script, stateDump } from './helpers/e2e.mjs';
+import { setup, waitFor, script, stateDump, removeRoot } from './helpers/e2e.mjs';
 
 const RELEASE = { release: { enabled: true, checksAt: [0, 0] } };
 
@@ -115,7 +115,7 @@ test('merged → staging deploy and checks → release tag → production deploy
   // Finished: reconcile leaves it alone.
   t.cli('reconcile');
   assert.equal(t.lifecycle().state, 'released');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('a monitoring check held past its window (usage gate, no watch) is skipped; one still in its window runs', async () => {
@@ -173,7 +173,7 @@ test('a regression after the production deploy stops it; release-fix drafts a re
   assert.equal(readFileSync(join(t.root, 'release-fix-cwd'), 'utf8').trim(), realpathSync(lc.worktreePath));
   const prompts = readFileSync(join(t.root, 'all-prompts.txt'), 'utf8');
   assert.match(prompts, /STAGE: RELEASE FIX[\s\S]*500s on \/cart[\s\S]*git revert m3rg3/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('a failed staging deploy needs you right away', async () => {
@@ -182,7 +182,7 @@ test('a failed staging deploy needs you right away', async () => {
   const lc = t.lifecycle();
   assert.equal(lc.state, 'release-failed');
   assert.match(lc.attention, /the staging deploy of demo#1 failed \(https:\/\/github\.com\/acme\/demo\/actions\/runs\/11\/job\/1\)/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('release tracking off: a merged PR stays merged', async () => {
@@ -192,7 +192,7 @@ test('release tracking off: a merged PR stays merged', async () => {
   t.env.FAKE_PR_STATE = 'MERGED';
   t.cli('reconcile');
   assert.equal(t.lifecycle().state, 'merged');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('reconcile <ID> (TUI c) on an issue following its release leaves it there, not back at merged', async () => {
@@ -201,5 +201,5 @@ test('reconcile <ID> (TUI c) on an issue following its release leaves it there, 
   const lc = t.lifecycle();
   assert.ok(lc.state.startsWith('release-'), lc.state);
   assert.equal(lc.history.filter((h) => h.state === 'merged').length, 1, 'merged once, never again');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup, waitFor, sh } from './helpers/e2e.mjs';
+import { setup, waitFor, sh, removeRoot } from './helpers/e2e.mjs';
 
 const REBASE = { rebase: { enabled: true } };
 const git = (dir, ...args) => sh(dir, 'git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args]);
@@ -47,7 +47,7 @@ test('conflicting PR that git can rebase on its own: rebased and pushed, no sess
   assert.equal(lc.rebase.how, 'auto');
   assert.equal(lc.history.length, before, 'no stage ran');
   assert.ok(!t.stagesSeen().some((s) => s.includes('REBASE')));
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('real conflicts: a pr-rebasing session resolves them locally, issue-miner pushes', async () => {
@@ -64,7 +64,7 @@ test('real conflicts: a pr-rebasing session resolves them locally, issue-miner p
   assert.match(prompt, /conflicts between this PR and `main` \(api\/index\.js\)/);
   // Same head again: not retried.
   assert.doesNotMatch(t.cli('lifecycle'), /pr-rebasing/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('a conflict only a person can settle: flagged, the branch is left as it was', async () => {
@@ -75,7 +75,7 @@ test('a conflict only a person can settle: flagged, the branch is left as it was
   const lc = await waitFor(() => (t.lifecycle().state === 'pr-open' && t.lifecycle().rebase?.failed ? t.lifecycle() : null), 30_000, 'flagged');
   assert.match(lc.attention, /conflicts with main and was not rebased: the cart total moved to a new service/);
   assert.equal(sh(origin, 'git', ['--git-dir', origin, 'rev-parse', 'refs/heads/feature/eng-1']), head);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('uncommitted changes in the worktree (a regenerated file) are stashed, not lost, and the rebase goes on', async () => {
@@ -89,5 +89,5 @@ test('uncommitted changes in the worktree (a regenerated file) are stashed, not 
   assert.ok(onTopOfMain(origin));
   assert.match(sh(wt, 'git', ['stash', 'list']), /issue-miner: uncommitted before rebasing feature\/eng-1 on main/);
   assert.match(sh(wt, 'git', ['stash', 'show', '-p', 'stash@{0}']), /\+\/\/ regenerated/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });

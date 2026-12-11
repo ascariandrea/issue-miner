@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup, waitFor, sh } from './helpers/e2e.mjs';
+import { setup, waitFor, sh, removeRoot } from './helpers/e2e.mjs';
 
 const git = (dir, ...args) => sh(dir, 'git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args]);
 const commit = (dir, file, text, msg, branch) => {
@@ -70,5 +70,5 @@ test('a blocked issue stacks on its blocker\'s QA-checked PR, follows its branch
   assert.deepEqual(own, ['feat: stacked'], 'only ENG-2\'s own commit on top of main');
   assert.match(readFileSync(join(t.root, 'gh-edit'), 'utf8'), /pr edit https:\/\/github\.com\/acme\/demo\/pull\/2 --base main/);
   assert.ok(existsSync(join(t.root, 'pr-2-base')));
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });

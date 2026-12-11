@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { planReviewSkills, skillsCalled, missingSkills } from '../lib/review-skills.js';
 import { buildCodingPrompt, buildFinalReviewPrompt, buildFixPrompt, buildReviewPrompt, selfCheckLines } from '../lib/prompt.js';
-import { setup, waitFor, sh } from './helpers/e2e.mjs';
+import { setup, waitFor, sh, removeRoot } from './helpers/e2e.mjs';
 
 const issue = { identifier: 'ENG-1', title: 't', description: 'd', url: 'u', labels: [], state: 'Todo' };
 
@@ -64,7 +64,7 @@ test('e2e: QA passes → final review finds something → fix pushed → follow-
   const events = readFileSync(join(t.state, 'events.jsonl'), 'utf8');
   assert.match(events, /final review: 1 to fix \(0 blocking\) → fixing and pushing/);
   assert.match(events, /final review: clean — handing the PR over/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('e2e: a review that skipped the repo\'s required review skill runs once more', async () => {
@@ -81,7 +81,7 @@ test('e2e: a review that skipped the repo\'s required review skill runs once mor
   assert.equal(reviews.length, 2, 'reviewed again once, then went on');
   assert.match(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /review: required skill\(s\) not run \(\/demo-review\) — reviewing again/);
   assert.match(readFileSync(join(t.root, 'all-prompts.txt'), 'utf8'), /Required: run this repo's review skill \/demo-review/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('missed findings: recorded per repo, listed, fed to the prompts; learn drafts the rules', async () => {
@@ -97,7 +97,7 @@ test('missed findings: recorded per repo, listed, fed to the prompts; learn draf
   assert.match(learn, /open a DRAFT PR/);
   const { missedPromptLines } = await import('../lib/missed.js');
   assert.equal(typeof missedPromptLines, 'function');
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('first review: the repo review skill alone, no /code-review on top; /code-review without one', () => {

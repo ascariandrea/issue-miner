@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setup, waitFor, stateDump } from './helpers/e2e.mjs';
+import { setup, waitFor, stateDump, removeRoot } from './helpers/e2e.mjs';
 
 const git = (cwd, ...args) => {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
@@ -111,7 +111,7 @@ async function runLoop({ reviewDoc, summary, finalFinding = false }) {
     assert.ok(git(lc.worktreePath, 'log', '--oneline').includes('feat: cart (paperclip)'), 'the agent\'s commit came back');
   } finally {
     real.server.close();
-    rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeRoot(t.root);
   }
 }
 

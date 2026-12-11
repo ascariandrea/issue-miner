@@ -332,3 +332,12 @@ echo "scenario 1: $v"`);
   return { ...extra, root, state, demo, runs, replies, cli, cliRaw, jobs, lifecycle, stagesSeen, env };
 }
 
+
+/**
+ * Remove a test's temp root. Detached stage processes (on-exit, a QA run's tail) may still be
+ * writing into it after the assertions: retry, and leave a stubborn leftover to the OS's tmp
+ * cleanup rather than fail a test that passed.
+ */
+export function removeRoot(root) {
+  try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* a late writer */ }
+}

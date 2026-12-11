@@ -6,7 +6,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { qaLabelOverride, lowValueBrief, qaValueLines, lowValueComment } from '../lib/qa-value.js';
 import { buildQaBriefPrompt, buildReleaseCheckPrompt } from '../lib/prompt.js';
-import { setup, waitFor } from './helpers/e2e.mjs';
+import { setup, waitFor, removeRoot } from './helpers/e2e.mjs';
 
 test('labels override the judgment', () => {
   assert.equal(qaLabelOverride(['Backend', 'QA:Required']), 'required');
@@ -43,7 +43,7 @@ test('e2e: a low-value briefing skips QA, readies the draft PR and hands the ris
   assert.equal(lc.attention ?? null, null, 'nothing for you to do');
   assert.match(readFileSync(join(t.root, 'gh-ready'), 'utf8'), /pr ready/);
   assert.match(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /QA skipped, not worth an E2E run: sender address only, unit-tested · watched after the deploy: the mail provider accepts the sender/);
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
 
 test('QA value: diff signals (code / tests / docs / UI) and the repo\'s QA track record', async () => {
@@ -80,5 +80,5 @@ test('e2e: a PR that changes only tests skips QA without a briefing session', as
   const lc = await waitFor(() => (t.lifecycle().state === 'pr-open' && t.lifecycle().qa ? t.lifecycle() : null), 60_000, 'pr-open with a QA verdict');
   assert.equal(lc.qa.verdict, 'SKIPPED');
   assert.ok(!t.stagesSeen().some((st) => st.startsWith('STAGE: QA BRIEFING')));
-  rmSync(t.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeRoot(t.root);
 });
