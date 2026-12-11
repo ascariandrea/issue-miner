@@ -135,6 +135,46 @@ time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabu
 .toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 8px; padding: 8px 10px; font-size: 0.82rem; box-shadow: 0 6px 18px rgba(0,0,0,0.22); }
 .toast.good { border-left-color: #3fae6b; }
 .toast.bad { border-left-color: #d24b4b; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.kpi { display: grid; align-content: start; gap: 2px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--fg); font: inherit; min-width: 0; }
+button.kpi { cursor: pointer; }
+button.kpi:hover { border-color: var(--accent); }
+.kpi.alert { border-color: var(--warn); }
+.kpi.alert .k-val { color: var(--warn); }
+.kpi.stop { border-color: var(--bad, #d24b4b); }
+.k-label { font: 500 0.72rem var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.k-val { font: 700 1.6rem/1.15 var(--display); font-variant-numeric: tabular-nums; }
+.k-sub { font-size: 0.78rem; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.kpi.usage { grid-column: span 2; gap: 5px; }
+@media (max-width: 520px) { .kpi.usage { grid-column: span 1; } }
+.ubar { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; font: 0.8rem var(--mono); }
+.u-track { position: relative; height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--fg) 12%, transparent); overflow: hidden; }
+.u-fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 5px; background: var(--ok); transition: width 0.6s; }
+.u-fill.yellow { background: var(--warn); }
+.u-fill.red { background: var(--bad, #d24b4b); }
+.u-limit { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--fg); opacity: 0.55; }
+.u-txt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#u-note.stop { color: var(--bad, #d24b4b); font-weight: 600; }
+.under { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 760px) { .under { grid-template-columns: minmax(0, 1fr); } }
+.cardhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.cardhead h2 { margin: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { font: 500 0.76rem var(--body); background: none; border: 0; padding: 3px 10px; color: var(--muted); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.stages { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+.stages th { text-align: left; font: 500 0.72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.stages td { padding: 4px 6px; border-bottom: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
+.stages td:first-child { font-family: var(--mono); }
+.stages .barcell { position: relative; }
+.stages .bar { position: absolute; left: 0; top: 4px; bottom: 4px; background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 3px; z-index: 0; }
+.stages .barcell span { position: relative; z-index: 1; }
+#needlist li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 6px 0; border-top: 1px dashed var(--line); font-size: 0.84rem; }
+#needlist li:first-child { border-top: 0; }
+#needlist .nid { font: 600 0.84rem var(--mono); }
+#needlist .nnote { grid-column: 1; color: var(--warn); overflow-wrap: anywhere; }
+#needlist .ntitle { grid-column: 1; color: var(--muted); font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#needlist .act { grid-column: 2; grid-row: 1 / span 3; }
 </style>
 </head>
 <body>
@@ -142,8 +182,19 @@ time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabu
   <header>
     <h1>Issue Miner Town</h1>
     <span class="badge" id="mode">Connecting…</span>
-    <p>Every issue is a visitor walking through the office. It goes to the room for its stage, and an agent comes from the lounge to work with it. A <b class="warn">!</b> means it waits in your office for you.</p>
+    <p>Each issue walks to the room for its stage; agents come from the lounge to work on it. A <b class="warn">!</b> means it waits for you.</p>
   </header>
+  <section class="kpis" id="kpis" aria-label="Summary">
+    <button type="button" class="kpi" id="k-need" data-scroll="needs"><span class="k-label">Needs you</span><span class="k-val">–</span><span class="k-sub"></span></button>
+    <div class="kpi" id="k-work"><span class="k-label">Working</span><span class="k-val">–</span><span class="k-sub"></span></div>
+    <div class="kpi" id="k-flight"><span class="k-label">In flight</span><span class="k-val">–</span><span class="k-sub"></span></div>
+    <div class="kpi" id="k-ship"><span class="k-label">Merged today</span><span class="k-val">–</span><span class="k-sub"></span></div>
+    <div class="kpi" id="k-cost"><span class="k-label">Spent today</span><span class="k-val">–</span><span class="k-sub"></span></div>
+    <div class="kpi usage" id="k-usage"><span class="k-label">Plan usage</span>
+      <div class="ubar" id="u5"><span class="u-name">5h</span><span class="u-track"><span class="u-fill"></span><span class="u-limit"></span></span><span class="u-txt">–</span></div>
+      <div class="ubar" id="u7"><span class="u-name">7d</span><span class="u-track"><span class="u-fill"></span><span class="u-limit"></span></span><span class="u-txt">–</span></div>
+      <span class="k-sub" id="u-note"></span></div>
+  </section>
   <main class="layout">
     <section class="stage" aria-label="Office">
       <div class="viewport">
@@ -173,13 +224,19 @@ time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabu
         </label>
         <div class="scrubwrap"><span id="start">--:--</span><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Replay time"><span id="end">--:--</span></div>
       </div>
+      <div class="under">
+        <section class="card"><div class="cardhead"><h2>By stage</h2><div class="seg" role="group" aria-label="Period"><button type="button" data-period="today" aria-pressed="true">Today</button><button type="button" data-period="week" aria-pressed="false">7 days</button></div></div>
+          <table class="stages" id="stages"><thead><tr><th>Stage</th><th>Sessions</th><th>Spend</th><th>Median time</th></tr></thead><tbody></tbody></table>
+          <p class="how" id="stagenote"></p></section>
+        <section class="card"><h2>Agents</h2><ul id="legend"></ul>
+          <p class="how">Hover anyone or any room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></section>
+      </div>
     </section>
     <aside class="panel">
+      <section class="card" id="needs"><h2>Needs you</h2><ul id="needlist"></ul></section>
       <section class="card"><h2>Issues</h2><ul id="issues"></ul></section>
       <section class="card" id="detail" aria-live="polite"></section>
       <section class="card"><h2>Just happened</h2><ol id="ticker"></ol></section>
-      <section class="card"><h2>Agents</h2><ul id="legend"></ul>
-        <p class="how">Hover anyone or any room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></section>
     </aside>
   </main>
 </div>

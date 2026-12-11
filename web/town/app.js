@@ -14,6 +14,9 @@
   // Only the page the town server serves carries a token; elsewhere (e.g. a static copy) no buttons.
   const TOKEN = document.querySelector('meta[name="town-token"]')?.content ?? null;
   const details = new Map(); // id -> /api/issue answer (null: none)
+  let SUMMARY = null; // /api/summary: usage, slots, needs-you, today / 7 days
+  // The plan's usage limit is reached (launches on hold): free agents take a break.
+  const onBreak = () => Boolean(SUMMARY?.gate);
 
   // ---- world -------------------------------------------------------------------------------
   const W = 22, H = 15, HALL_Y = 7.5, TW = 64, TH = 32, M = 2.5, WH = 34;
@@ -338,7 +341,7 @@
       }
       if (top(r)) windowsW(r, r.x === 0 ? [1, 3.6] : []);
     }
-    windowsN(ROOM.triage, [3.6]); windowsN(ROOM.dev, [8.4, 11.6]); windowsN(ROOM.review, [16.6]); windowsN(ROOM.lounge, [20.3]);
+    windowsN(ROOM.triage, [3.6]); windowsN(ROOM.dev, [7.6, 10.4]); windowsN(ROOM.review, [16.6]); windowsN(ROOM.lounge, [20.3]);
     windowsN(ROOM.you, [3.9]); windowsN(ROOM.launch, [16.6, 20.2]);
     windowsW(ROOM.you, [10.2, 12.8]);
     wallDecor();
@@ -369,16 +372,61 @@
     // Your office: framed picture
     wallN(0.6, 2.0, 9.02, 13, 26, shade(C['--desk'], -0.3)); wallN(0.68, 1.92, 9.03, 14, 25, C['--glass']);
     wallN(0.68, 1.92, 9.035, 14, 18, C['--leaf']);
+    usageBoard();
     // Hallway sign at the entrance
     const [ex, ey] = P(-0.6, 6.4, 30); font(9, 'pixel'); const tw = ctx.measureText('ENTRANCE').width;
     ctx.fillStyle = C['--warn']; roundRect(ex - tw / 2 - 4 * K, ey - 10 * K, tw + 8 * K, 13 * K, 2 * K); ctx.fill();
     ctx.fillStyle = C['--bg']; ctx.textAlign = 'center'; ctx.fillText('ENTRANCE', ex, ey); ctx.textAlign = 'left';
   }
+  // Text laid along a back (north) wall at x, as if painted on it.
+  function wallText(x, y, z, text, px, color, fam = 'pixel', weight = '') {
+    const [ax, ay] = P(x, y, z), [bx, by] = P(x + 1, y, z);
+    const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1;
+    ctx.save(); ctx.transform(dx / L, dy / L, 0, 1, ax, ay);
+    font(px, fam, weight); ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+  const countdown = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`; };
+  const untilShort = (ms) => { if (ms == null) return ''; const m = Math.max(0, Math.round(ms / 60000)); const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60); return d ? `${d}d${h}h` : h ? `${h}h${String(m % 60).padStart(2, '0')}` : `${m}m`; };
+  // The plan-usage billboard on the Dev floor's roof: 5h and 7d bars, or a big break countdown.
+  function usageBoard() {
+    const x0 = 9.7, x1 = 14.0, y = -0.05, z0 = WH + 4, z1 = WH + 84, mid = (x0 + x1) / 2;
+    const brk = onBreak(), u = SUMMARY?.usage, t = Date.now();
+    for (const px of [x0 + 0.5, x1 - 0.5]) wallN(px - 0.06, px + 0.06, y + 0.02, WH, z0, shade(C['--wall'], -0.5)); // posts
+    wallN(x0, x1, y, z0, z1, '#1b1f1d');
+    wallN(x0 + 0.08, x1 - 0.08, y - 0.005, z0 + 2, z1 - 2, brk ? '#3b1010' : '#0e1915');
+    const pulse = reduced ? 1 : 0.75 + 0.25 * Math.sin(now() * 3);
+    if (!SUMMARY) { wallText(mid, y - 0.01, (z0 + z1) / 2, 'PLAN USAGE: …', 9, '#9fb8ad'); return; }
+    const bar = (label, w, lim, z) => {
+      const bx0 = x0 + 0.55, bx1 = x1 - 1.15;
+      wallText(x0 + 0.3, y - 0.01, z, label, 10, '#cfe3d9');
+      wallN(bx0, bx1, y - 0.01, z - 3.5, z + 3.5, '#2a3631');
+      if (w) {
+        const c = w.pct >= lim ? '#ff5d5d' : w.pct >= lim - 20 ? '#ffb347' : '#46d17f';
+        wallN(bx0, bx0 + (bx1 - bx0) * Math.min(1, w.pct / 100), y - 0.012, z - 3.5, z + 3.5, c);
+        const lx = bx0 + (bx1 - bx0) * lim / 100; wallN(lx - 0.02, lx + 0.02, y - 0.014, z - 3.5, z + 3.5, '#e8efe9');
+        wallText(x1 - 0.6, y - 0.01, z, `${w.pct}%`, 10, c, 'mono', '600');
+      }
+    };
+    if (brk) {
+      ctx.globalAlpha = pulse; wallText(mid, y - 0.01, z1 - 11, 'BREAK TIME', 13, '#ff7070', 'pixel', '700'); ctx.globalAlpha = 1;
+      const left = SUMMARY.gate.resumesAt ? SUMMARY.gate.resumesAt - t : null;
+      wallText(mid, y - 0.01, z1 - 34, left != null ? countdown(left) : 'LIMIT', 24, '#ffd166', 'pixel', '700');
+      bar('5h', u?.fiveHour, SUMMARY.limits.fiveHour, z0 + 22);
+      bar('7d', u?.sevenDay, SUMMARY.limits.sevenDay, z0 + 10);
+    } else {
+      wallText(mid, y - 0.01, z1 - 11, 'PLAN USAGE', 12, '#cfe3d9', 'pixel', '700');
+      bar('5h', u?.fiveHour, SUMMARY.limits.fiveHour, z0 + 52);
+      wallText(mid, y - 0.01, z0 + 41, u?.fiveHour?.resetsAt ? `resets in ${untilShort(u.fiveHour.resetsAt - t)}` : '', 8, '#9fb8ad', 'mono');
+      bar('7d', u?.sevenDay, SUMMARY.limits.sevenDay, z0 + 26);
+      wallText(mid, y - 0.01, z0 + 15, u?.sevenDay?.resetsAt ? `resets in ${untilShort(u.sevenDay.resetsAt - t)}` : '', 8, '#9fb8ad', 'mono');
+    }
+  }
   function drawSigns() {
     for (const r of ROOMS) {
       const [sx, sy] = P(r.x + 0.3, r.y, WH + 8);
       const n = r.key === 'lounge' ? idleAgents().length : [...sprites.values()].filter((s) => s.kind === 'issue' && !s.gone && roomAt(s) === r).length;
-      const label = n ? `${r.name} · ${n}` : r.name;
+      const label = r.key === 'lounge' && onBreak() ? `${r.name} · break` : n ? `${r.name} · ${n}` : r.name;
       font(13.5, 'pixel'); const tw = ctx.measureText(label).width;
       ctx.fillStyle = C['--fg']; ctx.globalAlpha = 0.9; roundRect(sx - 5 * KT, sy - 15 * KT, tw + 10 * KT, 19 * KT, 3 * KT); ctx.fill();
       ctx.globalAlpha = 1; ctx.fillStyle = C['--bg']; ctx.fillText(label, sx, sy - 1.5 * KT);
@@ -394,7 +442,9 @@
     add(YOU_DESK.x + 1.2, YOU_DESK.y + 1.6, () => chair(YOU_DESK.x + 0.9, YOU_DESK.y + 1.25, true));
     add(5.2, 14.2, () => plant(5.2, 14.2, 1.1)); add(4.3, 9.6, () => shelf(4.3, 9.3));
     // lounge
-    add(19.25, 1.0, () => sofa(19.25, 1.0)); add(20.6, 2.6, () => box(20.4, 1.9, 0.9, 0.9, 7, shade(C['--desk'], -0.15)));
+    add(19.25, 1.0, () => sofa(19.25, 1.0));
+    if (onBreak()) { add(21.0, 2.4, pingPong); add(21.6, 4.35, arcade); }
+    else add(20.6, 2.6, () => box(20.4, 1.9, 0.9, 0.9, 7, shade(C['--desk'], -0.15)));
     add(21.6, 5.0, coffee); add(21.5, 0.6, () => plant(21.5, 0.6, 1));
     // triage: round table
     add(4.6, 4.6, () => { box(4.2, 4.0, 1.2, 1.2, 12, shade(C['--desk'], 0.1)); box(4.45, 4.25, 0.25, 0.3, 1, C['--paper'], 12); });
@@ -441,7 +491,7 @@
       ctx.fillStyle = C['--bg']; ctx.globalAlpha = 0.85; ctx.beginPath(); ctx.arc(rx, ry, 9 * K, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
       ctx.strokeStyle = C[agentInfo(use.session.agent).tok]; ctx.lineWidth = 2.4 * K;
       ctx.beginPath(); ctx.arc(rx, ry, 7.5 * K, -Math.PI / 2, -Math.PI / 2 + Math.min(1, mins / 60) * Math.PI * 2); ctx.stroke();
-      font(7, 'mono'); ctx.fillStyle = C['--fg']; ctx.textAlign = 'center'; ctx.fillText(`${Math.round(mins)}m`, rx, ry + 2.5 * K); ctx.textAlign = 'left';
+      font(7, 'mono'); ctx.fillStyle = C['--fg']; ctx.textAlign = 'center'; ctx.fillText(mins < 60 ? `${Math.round(mins)}m` : mins < 1440 ? `${Math.round(mins / 60)}h` : `${Math.round(mins / 1440)}d`, rx, ry + 2.5 * K); ctx.textAlign = 'left';
     }
   }
   function chair(x, y, big) {
@@ -479,6 +529,19 @@
     const c = C['--a-x2'];
     box(x, y, 0.85, 2.7, 7, c); box(x, y, 0.28, 2.7, 17, shade(c, -0.1)); box(x, y - 0.05, 0.85, 0.2, 12, shade(c, -0.1)); box(x, y + 2.55, 0.85, 0.2, 12, shade(c, -0.1));
     box(x + 0.32, y + 0.3, 0.45, 0.5, 2, shade(c, 0.2), 7); box(x + 0.32, y + 1.9, 0.45, 0.5, 2, C['--i4'], 7);
+  }
+  function pingPong() {
+    box(20.55, 1.75, 0.8, 1.35, 9, '#2f7d4f');
+    box(20.55, 2.4, 0.8, 0.05, 3, C['--paper'], 9);
+    const t = now(), ph = (Math.sin(t * 4) + 1) / 2;
+    const [bx, byy] = P(20.95, 1.8 + ph * 1.25, 12 + Math.abs(Math.cos(t * 4)) * 9);
+    ctx.fillStyle = '#fff4d6'; ctx.beginPath(); ctx.arc(bx, byy, 1.8 * K, 0, Math.PI * 2); ctx.fill();
+  }
+  function arcade() {
+    box(21.45, 4.05, 0.5, 0.55, 22, '#5b2d8e');
+    const [sx, sy] = P(21.47, 4.32, 17);
+    const glow = reduced ? 0.8 : 0.6 + 0.4 * Math.abs(Math.sin(now() * 6));
+    ctx.fillStyle = `rgba(120, 220, 255, ${glow})`; roundRect(sx - 4 * K, sy - 4 * K, 7 * K, 6 * K, 1 * K); ctx.fill();
   }
   function coffee() {
     box(21.2, 4.6, 0.55, 0.55, 12, shade(C['--desk'], -0.2));
@@ -545,7 +608,14 @@
     const busy = new Set([...sprites.values()].filter((s) => s.kind === 'agent' && !s.leaving).map((s) => s.agent));
     return Object.keys(AGENTS).filter((a) => !busy.has(a)).slice(0, 6);
   }
+  // On a break (usage limit): ping-pong, the arcade, the sofa.
+  const FUN = [
+    { x: 20.95, y: 1.3, fun: 'pong', face: 1 }, { x: 20.95, y: 3.45, fun: 'pong', face: -1 },
+    { x: 21.05, y: 4.3, fun: 'arcade', face: 1 }, { x: 19.75, y: 1.55, sit: true, fun: 'chill' },
+    { x: 19.75, y: 2.35, sit: true, fun: 'chill' }, { x: 19.75, y: 3.1, sit: true, fun: 'chill' },
+  ];
   function loungeCrowd() {
+    if (onBreak()) return idleAgents().map((a, i) => ({ kind: 'agent', idle: true, agent: a, ...FUN[i], phase: i * 1.7 }));
     const spots = [{ x: 19.75, y: 1.55, sit: true }, { x: 19.75, y: 2.35, sit: true }, { x: 19.75, y: 3.1, sit: true }, { x: 21.0, y: 4.2 }, { x: 20.5, y: 4.9 }, { x: 21.5, y: 3.3 }];
     return idleAgents().map((a, i) => ({ kind: 'agent', idle: true, agent: a, x: spots[i].x, y: spots[i].y, sit: spots[i].sit, phase: i * 1.7, face: spots[i].sit ? 1 : -1 }));
   }
@@ -554,7 +624,9 @@
     const k = K, issue = sp.kind === 'issue';
     const st = issue ? snap[sp.id] : null;
     const seated = !issue && !sp.moving && (sp.goal?.seat || sp.sit) && !sp.leaving;
-    const bob = sp.moving ? Math.abs(Math.sin(sp.phase)) * 1.8 * k : 0;
+    const bob = sp.moving ? Math.abs(Math.sin(sp.phase)) * 1.8 * k
+      : sp.fun === 'pong' ? Math.abs(Math.sin(now() * 4 + sp.phase)) * 2.6 * k
+      : sp.fun === 'arcade' ? Math.abs(Math.sin(now() * 9)) * 0.8 * k : 0;
     const shirt = issue ? C[`--i${colorIndex[sp.id] + 1}`] : C[agentInfo(sp.agent).tok];
     const pants = issue ? shade(C['--fg'], 0.25) : shade(shirt, -0.6);
     const skin = (issue ? colorIndex[sp.id] : sp.agent.length) % 2 ? C['--skin'] : C['--skin-2'];
@@ -598,6 +670,12 @@
       ctx.fillRect(x + f * 2.5 * k - 3 * k, by - 25.8 * k, 6 * k, 1.8 * k);
     }
     if (seated && !sp.idle) { ctx.fillStyle = shade(C['--wall'], -0.55); ctx.fillRect(x - 9 * k, by - 11 * k, 9 * k, 1.6 * k); }
+    if (sp.fun === 'pong') { ctx.fillStyle = '#d8423a'; ctx.beginPath(); ctx.arc(x + f * 8 * k, by - 15 * k + Math.sin(now() * 8 + sp.phase) * 2 * k, 2.4 * k, 0, Math.PI * 2); ctx.fill(); }
+    if (sp.fun === 'chill' && !reduced) {
+      const ph = (now() * 0.5 + sp.phase) % 1;
+      ctx.globalAlpha = 1 - ph; font(10, 'body', '700'); ctx.fillStyle = C['--fg']; ctx.textAlign = 'center';
+      ctx.fillText(sp.phase % 2 > 1 ? 'z' : '♪', x + 6 * k + ph * 4 * k, by - 32 * k - ph * 10 * k); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
+    }
     ctx.globalAlpha = 1;
     if (issue) {
       const label = sp.id;
@@ -946,6 +1024,66 @@
   }
   addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
 
+  // ---- summary: the numbers beside the office ------------------------------------------------
+  let period = 'today';
+  const money = (v) => (v == null ? '–' : `$${v < 10 ? v.toFixed(2) : Math.round(v).toLocaleString()}`);
+  const mins = (m) => (m == null ? '–' : m < 60 ? `${m}m` : `${(m / 60).toFixed(1)}h`);
+  async function loadSummary() {
+    try { const r = await fetch('api/summary', { cache: 'no-store' }); if (r.ok) { SUMMARY = await r.json(); renderSummary(); } } catch { /* next time */ }
+  }
+  function kpi(id, val, sub, cls = '') {
+    const el = $(id); el.querySelector('.k-val').textContent = val; el.querySelector('.k-sub').textContent = sub;
+    el.classList.toggle('alert', cls === 'alert'); el.classList.toggle('stop', cls === 'stop');
+  }
+  function usageRow(id, w, lim, t) {
+    const row = $(id), fill = row.querySelector('.u-fill');
+    row.querySelector('.u-limit').style.left = `${lim}%`;
+    if (!w) { fill.style.width = '0'; row.querySelector('.u-txt').textContent = 'no data'; return; }
+    fill.style.width = `${Math.min(100, w.pct)}%`;
+    fill.className = `u-fill${w.pct >= lim ? ' red' : w.pct >= lim - 20 ? ' yellow' : ''}`;
+    row.querySelector('.u-txt').textContent = `${w.pct}%${w.resetsAt ? ` · ↻ ${untilShort(w.resetsAt - t)}` : ''}`;
+  }
+  function renderSummary() {
+    const S = SUMMARY; if (!S) return;
+    const t = Date.now(), d = S.today, w = S.week;
+    const n = S.needsYou.length;
+    kpi('k-need', String(n), n ? S.needsYou.slice(0, 3).map((x) => x.id).join(', ') + (n > 3 ? '…' : '') : 'nothing waits on you', n ? 'alert' : '');
+    kpi('k-work', `${S.slots.active}/${S.slots.max ?? '?'}`, S.gate ? 'launches on hold (usage limit)' : S.slots.waiting ? `${S.slots.waiting} waiting for a slot` : 'session slots in use', S.gate ? 'stop' : '');
+    kpi('k-flight', String(S.inFlight), [`${S.prsOpen} PRs open`, S.releasing && `${S.releasing} releasing`, S.paused && `${S.paused} paused`].filter(Boolean).join(' · '));
+    kpi('k-ship', String(d.merged), `${d.released} released · ${d.prsOpened} PRs opened · 7d: ${w.merged} merged`);
+    kpi('k-cost', money(d.cost), `${d.sessions} sessions · 7d ${money(w.cost)}`);
+    $('k-cost').title = 'Local sessions (total_cost_usd in their logs). Runs of remote agents (e.g. Paperclip) have no local cost.';
+    usageRow('u5', S.usage?.fiveHour, S.limits.fiveHour, t);
+    usageRow('u7', S.usage?.sevenDay, S.limits.sevenDay, t);
+    $('k-usage').classList.toggle('stop', Boolean(S.gate));
+    const note = $('u-note');
+    note.className = `k-sub${S.gate ? ' stop' : ''}`;
+    note.textContent = !S.usage ? 'No usage seen yet (from session logs or claude-statusbar).'
+      : S.gate ? `Limit reached: agents are on a break${S.gate.resumesAt ? ` until ${hhmm(S.gate.resumesAt)} (${countdown(S.gate.resumesAt - t)})` : ''}.`
+      : `New launches hold at ${S.limits.fiveHour}% (5h) / ${S.limits.sevenDay}% (7d) · as of ${hhmm(S.usage.at)}`;
+    $('needlist').innerHTML = n ? S.needsYou.map((x) => `<li><span class="nid">${esc(x.id)} <span class="chip" style="--chip:var(--r-${(roomOfState(x.state) ?? ROOM.you).key})">${esc(x.state)}</span></span>
+        <button type="button" class="act primary" data-jump="${esc(x.id)}">Open</button>
+        <span class="nnote">${esc(x.note)}</span><span class="ntitle">${esc(x.title)}</span></li>`).join('')
+      : '<li class="empty">Nothing waits on you.</li>';
+    const per = S[period], top = Math.max(0.01, ...per.stages.map((r) => r.cost));
+    $('stages').querySelector('tbody').innerHTML = per.stages.length ? per.stages.map((r) => `<tr><td>${esc(r.stage)}</td><td>${r.sessions || '–'}</td>
+        <td class="barcell"><span class="bar" style="width:${Math.round((r.cost / top) * 100)}%"></span><span>${r.cost ? money(r.cost) : '–'}</span></td><td>${mins(r.medianMin)}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="empty">No sessions yet.</td></tr>';
+    $('stagenote').textContent = `${period === 'today' ? 'Today' : 'Last 7 days'}: ${per.sessions} sessions, ${money(per.cost)}${per.costPending ? ` (${per.costPending} still running or without a cost)` : ''}. Median time = how long issues stay in that stage.`;
+  }
+  document.querySelector('.seg').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-period]'); if (!b) return;
+    period = b.dataset.period;
+    document.querySelectorAll('.seg [data-period]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    renderSummary();
+  });
+  $('k-need').addEventListener('click', () => $('needs').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }));
+  loadSummary();
+  setInterval(loadSummary, 30_000);
+  setInterval(renderSummary, 1000); // countdowns
+  let summarySoon = null;
+  const refreshSummarySoon = () => { clearTimeout(summarySoon); summarySoon = setTimeout(loadSummary, 2000); };
+
   // ---- loop --------------------------------------------------------------------------------
   readTokens();
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', readTokens);
@@ -960,6 +1098,7 @@
       addIssue(e.id);
       if (e.agent && !AGENTS[e.agent]) { meetAgent(e.agent); renderLegend(); }
       details.delete(e.id);
+      refreshSummarySoon();
       let i = EVENTS.length; while (i > 0 && EVENTS[i - 1].ms > e.ms) i--;
       EVENTS.splice(i, 0, e);
       if (i < ptr) rebuild = true;
