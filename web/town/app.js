@@ -11,6 +11,9 @@
   const EXIT_STATES = new Set(['released', 'closed', 'done', 'aborted', 'failed']);
   const EXIT = { x: -2.2, y: 7.5, room: null, exit: true };
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Only the page the town server serves carries a token; elsewhere (e.g. a static copy) no buttons.
+  const TOKEN = document.querySelector('meta[name="town-token"]')?.content ?? null;
+  const details = new Map(); // id -> /api/issue answer (null: none)
 
   // ---- world -------------------------------------------------------------------------------
   const W = 22, H = 15, HALL_Y = 7.5, TW = 64, TH = 32, M = 2.5, WH = 34;
@@ -92,6 +95,12 @@
     } else if (e.k === 'attn') {
       s.attn = e.note; s.session = null;
       if (live) say(e.id, e.note.length > 34 ? `${e.note.slice(0, 33)}…` : e.note, 'warn');
+    } else if (e.k === 'handoff') {
+      if (e.agent === 'person') s.session = null;
+      else {
+        s.session = { agent: e.agent, stage: s.session?.stage ?? s.state, key: `${e.id}#${e.ms}`, at: e.ms };
+        if (live) say(s.session.key, 'my turn', 'agent');
+      }
     } else if (e.k === 'pause') s.paused = true;
     else if (e.k === 'resume') s.paused = false;
     else if (e.k === 'verdict') { s.verdict = e.note; if (live) floaters.push({ id: e.id, text: e.note, age: 0 }); }
@@ -223,19 +232,20 @@
   // ---- camera ------------------------------------------------------------------------------
   const canvas = document.getElementById('town');
   const ctx = canvas.getContext('2d');
-  let S = 1, OX = 0, OY = 0, DPR = 1, CW = 600, CH = 400, Z = 1, CX = 300, CY = 200, K = 1, follow = false;
+  let S = 1, OX = 0, OY = 0, DPR = 1, CW = 600, CH = 400, Z = 1, CX = 300, CY = 200, K = 1, KT = 1, follow = false;
   const B = (x, y, z = 0) => [OX + ((x - y) * TW) / 2 * S, OY + (((x + y) * TH) / 2 - z) * S];
   const P = (x, y, z = 0) => { const [bx, by] = B(x, y, z); return [(bx - CX) * Z + CW / 2, (by - CY) * Z + CH / 2]; };
   function fit() {
     DPR = Math.min(2, devicePixelRatio || 1);
     CW = canvas.clientWidth || 600;
-    const worldW = (W + H + 2 * M) * TW / 2, worldH = (W + H + 2 * M) * TH / 2 + 80;
+    const FM = 1.2; // trees beyond this margin may be cropped; the office itself never is
+    const worldW = (W + H + 2 * FM) * TW / 2, worldH = (W + H + 2 * FM) * TH / 2 + 70;
     CH = Math.round(CW * (worldH / worldW));
     canvas.style.height = `${CH}px`;
     canvas.width = Math.round(CW * DPR); canvas.height = Math.round(CH * DPR);
     S = Math.min(CW / worldW, CH / worldH);
-    OX = (CW - worldW * S) / 2 + (H + M) * TW / 2 * S;
-    OY = (CH - worldH * S) / 2 + 76 * S;
+    OX = (CW - worldW * S) / 2 + (H + FM) * TW / 2 * S;
+    OY = (CH - worldH * S) / 2 + 66 * S;
     if (Z === 1) { CX = CW / 2; CY = CH / 2; }
   }
   function clampCam() {
@@ -263,7 +273,7 @@
     ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
-  const font = (px, fam = 'body', weight = '') => { ctx.font = `${weight} ${Math.max(7, px * K)}px ${fam === 'pixel' ? '"Pixelify Sans", monospace' : fam === 'mono' ? '"IBM Plex Mono", monospace' : '"IBM Plex Sans", sans-serif'}`; };
+  const font = (px, fam = 'body', weight = '') => { ctx.font = `${weight} ${px * KT}px ${fam === 'pixel' ? '"Pixelify Sans", monospace' : fam === 'mono' ? '"IBM Plex Mono", monospace' : '"IBM Plex Sans", sans-serif'}`; };
   const now = () => (reduced ? 0 : performance.now() / 1000);
   const localHour = () => { const d = new Date(curT); return d.getHours() + d.getMinutes() / 60; };
 
@@ -364,9 +374,9 @@
       const [sx, sy] = P(r.x + 0.3, r.y, WH + 8);
       const n = r.key === 'lounge' ? idleAgents().length : [...sprites.values()].filter((s) => s.kind === 'issue' && !s.gone && roomAt(s) === r).length;
       const label = n ? `${r.name} · ${n}` : r.name;
-      font(12.5, 'pixel'); const tw = ctx.measureText(label).width;
-      ctx.fillStyle = C['--fg']; ctx.globalAlpha = 0.9; roundRect(sx - 4 * K, sy - 14 * K, tw + 8 * K, 17 * K, 3 * K); ctx.fill();
-      ctx.globalAlpha = 1; ctx.fillStyle = C['--bg']; ctx.fillText(label, sx, sy - 1.5 * K);
+      font(13.5, 'pixel'); const tw = ctx.measureText(label).width;
+      ctx.fillStyle = C['--fg']; ctx.globalAlpha = 0.9; roundRect(sx - 5 * KT, sy - 15 * KT, tw + 10 * KT, 19 * KT, 3 * KT); ctx.fill();
+      ctx.globalAlpha = 1; ctx.fillStyle = C['--bg']; ctx.fillText(label, sx, sy - 1.5 * KT);
     }
   }
 
@@ -586,10 +596,10 @@
     ctx.globalAlpha = 1;
     if (issue) {
       const label = sp.id;
-      font(10.5, 'mono', '500'); const tw = ctx.measureText(label).width;
+      font(11, 'mono', '600'); const tw = ctx.measureText(label).width;
       const ty = by - 36 * k;
-      ctx.fillStyle = selected ? C['--sel'] : C['--tag']; roundRect(x - tw / 2 - 4 * k, ty - 10 * k, tw + 8 * k, 14 * k, 3 * k); ctx.fill();
-      ctx.fillStyle = selected ? C['--bg'] : C['--tag-fg']; ctx.textAlign = 'center'; ctx.fillText(label, x, ty + 1 * k); ctx.textAlign = 'left';
+      ctx.fillStyle = selected ? C['--sel'] : C['--tag']; roundRect(x - tw / 2 - 4 * KT, ty - 11 * KT, tw + 8 * KT, 15 * KT, 3 * KT); ctx.fill();
+      ctx.fillStyle = selected ? C['--bg'] : C['--tag-fg']; ctx.textAlign = 'center'; ctx.fillText(label, x, ty + 1 * KT); ctx.textAlign = 'left';
       if (st?.attn) bubble(x + tw / 2 + 8 * k, ty - 8 * k, '!', C['--warn']);
       else if (st?.paused) bubble(x + tw / 2 + 8 * k, ty - 8 * k, 'z', C['--muted']);
     }
@@ -637,7 +647,7 @@
 
   let selected = IDS[0] ?? null;
   function draw() {
-    K = S * Z;
+    K = S * Z; KT = Math.max(K, 0.9);
     if (follow && Z > 1) { const sp = sprites.get(selected); if (sp) { const [bx, by] = B(sp.x, sp.y, 20); CX += (bx - CX) * 0.08; CY += (by - CY) * 0.08; clampCam(); } }
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawGround();
@@ -706,8 +716,20 @@
   canvas.addEventListener('click', (e) => {
     if (drag?.moved) return;
     const hit = pick(e);
-    if (hit) { selected = hit.kind === 'issue' ? hit.id : hit.id ?? selected; renderPanel(true); }
+    const rect = canvas.getBoundingClientRect();
+    const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    tip.hidden = true;
+    if (!hit) return closePop();
+    if (hit.kind === 'room') return openPop({ kind: 'room', room: hit.room }, at);
+    if (hit.kind === 'issue' || (hit.id && !hit.leaving)) { selected = hit.id; renderPanel(true); }
+    openPop(hit.kind === 'issue' ? { kind: 'issue', id: hit.id } : { kind: 'agent', agent: hit.agent, id: hit.leaving ? null : hit.id, at: hit.at }, at);
   });
+  // Screen point -> floor tile (the inverse of P at z = 0).
+  function worldAt(mx, my) {
+    const bx = (mx - CW / 2) / Z + CX, by = (my - CH / 2) / Z + CY;
+    const u = (bx - OX) / (TW / 2 * S), v = (by - OY) / (TH / 2 * S);
+    return { x: (u + v) / 2, y: (v - u) / 2 };
+  }
   function pick(e) {
     const rect = canvas.getBoundingClientRect(); const mx = e.clientX - rect.left, my = e.clientY - rect.top;
     let best = null, bd = 16 * K + 8;
@@ -716,15 +738,32 @@
       const d = Math.hypot(mx - sp.screen[0], my - sp.screen[1]);
       if (d < bd) { bd = d; best = sp; }
     }
-    return best;
+    if (best) return best;
+    const room = roomAt(worldAt(mx, my));
+    return room ? { kind: 'room', room } : null;
   }
+  const ROOM_ABOUT = {
+    triage: 'New issues get read here and get a plan.',
+    dev: 'Agents write the code and fix what review or QA found.',
+    review: 'A second agent reviews the diff before it moves on.',
+    lounge: 'Agents wait here until an issue needs them.',
+    you: 'Issues waiting for you: a plan to approve, a question, a failure.',
+    qa: 'The QA agent tests the change end to end.',
+    mail: 'The PR is open and waits for review and merge.',
+    launch: 'Merged work waits for the release and is watched after it.',
+  };
+  const inRoom = (r) => IDS.filter((id) => snap[id]?.seen && !sprites.get(id)?.gone && (snap[id].attn ? ROOM.you : roomOfState(snap[id].state)) === r);
   function tipText(sp) {
+    if (sp.kind === 'room') {
+      const n = inRoom(sp.room).length;
+      return `<b>${esc(sp.room.name)}</b><br>${ROOM_ABOUT[sp.room.key]}<br><span class="muted">${sp.room.key === 'lounge' ? `${idleAgents().length} agent(s) free` : `${n} issue${n === 1 ? '' : 's'} here`} · click for more</span>`;
+    }
     if (sp.kind === 'issue') {
       const s = snap[sp.id];
-      return `<b>${sp.id}</b>${TITLES[sp.id] ? `<br>${esc(TITLES[sp.id].slice(0, 70))}` : ''}<br>${esc(s.state ?? 'arriving')}${s.session ? ` · with ${agentInfo(s.session.agent).label}` : ''}${s.attn ? `<br><span class="warn">needs you: ${esc(s.attn)}</span>` : ''}`;
+      return `<b>${sp.id}</b>${TITLES[sp.id] ? `<br>${esc(TITLES[sp.id].slice(0, 70))}` : ''}<br>${esc(s.state ?? 'arriving')}${s.session ? ` · with ${agentInfo(s.session.agent).label}` : ''}${s.attn ? `<br><span class="warn">needs you: ${esc(s.attn)}</span>` : ''}<br><span class="muted">click for details and actions</span>`;
     }
     const mins = sp.at ? Math.round((curT - sp.at) / 60000) : 0;
-    return `<b>${agentInfo(sp.agent).long}</b><br>${sp.leaving ? 'heading back to the lounge' : `on ${sp.id} for ${mins} min`}`;
+    return `<b>${esc(agentInfo(sp.agent).long)}</b><br>${sp.leaving ? 'heading back to the lounge' : `on ${sp.id} for ${mins} min`}<br><span class="muted">click to jump to its issue</span>`;
   }
 
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -742,6 +781,7 @@
       case 'resume': return 'resumed';
       case 'verdict': return `QA verdict <b>${esc(e.note)}</b>`;
       case 'pr': return 'PR opened';
+      case 'handoff': return e.agent === 'person' ? 'handed to a person' : `handed to ${esc(agentInfo(e.agent).label)}`;
       default: return esc(e.k);
     }
   }
@@ -779,13 +819,114 @@
         ${s.verdict ? `<dt>Last QA</dt><dd>${esc(s.verdict)}</dd>` : ''}
         ${s.paused ? '<dt>Paused</dt><dd>yes, by hand</dd>' : ''}
       </dl>
+      <div class="links">${links(details.get(selected))}<a href="#" data-log="${esc(selected)}" onclick="return false">Latest log</a></div>
+      ${TOKEN ? `<div class="acts">${btns(selected)}</div>` : ''}
+      <pre class="log" hidden></pre>
       <ol class="mini">${mine.map((e) => `<li><time>${hhmm(e.ms)}</time><span>${describe(e)}</span></li>`).join('')}</ol>`;
+    if (!details.has(selected)) loadDetails(selected).then(() => { lastSel = null; renderPanel(true); });
   }
-  $('issues').addEventListener('click', (ev) => { const b = ev.target.closest('[data-id]'); if (b) { selected = b.dataset.id; renderPanel(true); } });
+  $('issues').addEventListener('click', (ev) => { const b = ev.target.closest('button.issue[data-id]'); if (b) { selected = b.dataset.id; renderPanel(true); } });
   function renderLegend() {
     $('legend').innerHTML = Object.values(AGENTS).map((a) => `<li><span class="cap" style="background:var(${a.tok})"></span>${esc(a.long)}</li>`).join('') || '<li class="empty">No agent has started yet.</li>';
   }
   EVENTS.forEach((e) => meetAgent(e.agent)); renderLegend();
+
+  // ---- actions: what a click can do -------------------------------------------------------
+  async function loadDetails(id) {
+    // A miss is cached too (null): the panel asks once per issue, not on every render.
+    try { const r = await fetch(`api/issue/${encodeURIComponent(id)}`, { cache: 'no-store' }); details.set(id, r.ok ? await r.json() : null); } catch { details.set(id, null); }
+    return details.get(id) ?? null;
+  }
+  // Which buttons an issue gets, from its current state. `confirm` ones need a second click.
+  function actionsFor(id) {
+    const s = snap[id] ?? {}, d = details.get(id);
+    const paused = d?.paused ?? s.paused, running = d ? Boolean(d.running) : Boolean(s.session);
+    const st = d?.state ?? s.state;
+    const out = [];
+    if (st === 'awaiting-approval') out.push({ action: 'approve', label: 'Approve plan', primary: true, confirm: true, hint: 'Approves the plan; coding starts next.' });
+    if (paused) out.push({ action: 'resume', label: 'Resume', primary: true, hint: 'Lets the watcher pick it up again.' });
+    else if (!running && !['released', 'closed', 'done', 'aborted'].includes(st)) out.push({ action: 'start', label: s.attn ? 'Retry stage' : 'Start stage now', primary: !st || Boolean(s.attn), hint: 'Runs the next step for its current state.' });
+    if (/^qa-|pr-open|final-review/.test(st ?? '') || d?.qa) out.push({ action: 'rerun-qa', label: 'Re-run QA', confirm: true, hint: 'Writes a new QA brief and runs QA again.' });
+    if (!paused) out.push({ action: 'pause', label: 'Pause', hint: 'The watcher leaves it alone until you resume.' });
+    return out;
+  }
+  const btns = (id) => (TOKEN ? actionsFor(id).map((a) => `<button type="button" class="act${a.primary ? ' primary' : ''}" data-act="${a.action}" data-id="${esc(id)}" data-confirm="${a.confirm ? 1 : ''}" title="${esc(a.hint)}">${esc(a.label)}</button>`).join('') : '');
+  const links = (d) => [d?.prUrl && `<a href="${esc(d.prUrl)}" target="_blank" rel="noopener">Open PR ↗</a>`, d?.url && `<a href="${esc(d.url)}" target="_blank" rel="noopener">Open issue ↗</a>`].filter(Boolean).join('');
+  function toast(text, tone = '') {
+    const el = document.createElement('div'); el.className = `toast ${tone}`; el.textContent = text;
+    $('toasts').append(el); setTimeout(() => el.remove(), tone === 'bad' ? 9000 : 4500);
+  }
+  async function act(button) {
+    const { act: action, id } = button.dataset;
+    if (button.dataset.confirm && !button.dataset.armed) {
+      button.dataset.armed = '1'; const was = button.textContent; button.textContent = `Sure? ${was}`; button.classList.add('armed');
+      setTimeout(() => { if (button.isConnected) { delete button.dataset.armed; button.textContent = was; button.classList.remove('armed'); } }, 4000);
+      return;
+    }
+    button.disabled = true; button.textContent = 'Working…';
+    try {
+      const r = await fetch('api/action', { method: 'POST', headers: { 'content-type': 'application/json', 'x-town-token': TOKEN }, body: JSON.stringify({ id, action }) });
+      const body = await r.json().catch(() => ({}));
+      const last = String(body.out ?? body.error ?? '').split('\n').filter(Boolean).pop() ?? '';
+      toast(`${body.command ?? action}: ${body.ok ? 'done' : 'failed'}${last ? ` · ${last}` : ''}`, body.ok ? 'good' : 'bad');
+    } catch (err) { toast(`${action} failed: ${err.message}`, 'bad'); }
+    await loadDetails(id); renderPanel(true); if (popFor?.id === id) refreshPop();
+  }
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-act]'); if (b) { ev.stopPropagation(); act(b); return; }
+    const j = ev.target.closest('[data-jump]'); if (j) { selected = j.dataset.jump; renderPanel(true); openPop({ kind: 'issue', id: selected }, popAt); return; }
+    const l = ev.target.closest('[data-log]'); if (l) showLog(l.dataset.log, l);
+    if (ev.target.closest('[data-close]')) closePop();
+  });
+  async function showLog(id, el) {
+    const box = el.closest('.pop, .card')?.querySelector('.log'); if (!box) return;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false; box.textContent = 'Loading…';
+    try { const r = await (await fetch(`api/log/${encodeURIComponent(id)}`, { cache: 'no-store' })).json(); box.textContent = (r.lines ?? []).slice(-30).join('\n') || 'No log yet.'; box.scrollTop = box.scrollHeight; } catch (err) { box.textContent = err.message; }
+  }
+
+  // ---- the card a click opens ---------------------------------------------------------------
+  const pop = $('pop');
+  let popFor = null, popAt = { x: 0, y: 0 };
+  function closePop() { pop.hidden = true; popFor = null; }
+  async function openPop(what, at) {
+    popFor = what; popAt = at;
+    refreshPop();
+    if (what.kind === 'issue') { await loadDetails(what.id); if (popFor === what) refreshPop(); }
+  }
+  function refreshPop() {
+    const w = popFor; if (!w) return;
+    let html = '';
+    if (w.kind === 'issue') {
+      const s = snap[w.id] ?? {}, d = details.get(w.id), r = s.attn ? ROOM.you : roomOfState(s.state);
+      html = `<h3><span class="dot" style="background:var(--i${(colorIndex[w.id] ?? 0) + 1})"></span>${esc(w.id)} ${s.seen ? stateChip(s) : ''}</h3>
+        ${TITLES[w.id] ? `<p class="title">${esc(TITLES[w.id])}</p>` : ''}
+        <p class="muted">${r ? esc(r.name) : 'Hallway'}${s.session ? ` · with ${esc(agentInfo(s.session.agent).label)} for ${Math.round((curT - s.session.at) / 60000)} min` : ''}${(d?.paused ?? s.paused) ? ' · paused' : ''}</p>
+        ${s.attn ? `<p class="warn">Needs you: ${esc(d?.attention ?? s.attn)}</p>` : ''}
+        ${d?.qa ? `<p class="muted">Last QA: ${esc(d.qa.verdict)}</p>` : ''}
+        <div class="links">${links(d)}<a href="#" data-log="${esc(w.id)}" onclick="return false">Latest log</a></div>
+        ${TOKEN ? `<div class="acts">${btns(w.id)}</div>` : ''}
+        <pre class="log" hidden></pre>`;
+    } else if (w.kind === 'agent') {
+      const mins = w.at ? Math.round((curT - w.at) / 60000) : 0;
+      html = `<h3><span class="cap" style="background:var(${agentInfo(w.agent).tok})"></span>${esc(agentInfo(w.agent).long)}</h3>
+        <p class="muted">${w.id ? `Working on ${esc(w.id)} for ${mins} min${TITLES[w.id] ? `: ${esc(TITLES[w.id].slice(0, 80))}` : ''}` : 'Heading back to the lounge.'}</p>
+        ${w.id ? `<div class="acts"><button type="button" class="act primary" data-jump="${esc(w.id)}">Show ${esc(w.id)}</button></div>` : ''}`;
+    } else {
+      const ids = inRoom(w.room);
+      html = `<h3><span class="cap" style="background:var(--r-${w.room.key})"></span>${esc(w.room.name)}</h3>
+        <p class="muted">${ROOM_ABOUT[w.room.key]}</p>
+        ${w.room.key === 'lounge' ? `<p>${idleAgents().map((a) => esc(agentInfo(a).label)).join(', ') || 'Nobody free right now.'}</p>`
+          : ids.length ? `<ul class="roomlist">${ids.map((id) => `<li><button type="button" class="linkish" data-jump="${esc(id)}">${esc(id)}</button> ${stateChip(snap[id])} <span class="muted">${esc((TITLES[id] ?? '').slice(0, 48))}</span></li>`).join('')}</ul>` : '<p class="muted">Empty right now.</p>'}`;
+    }
+    pop.innerHTML = `<button type="button" class="x" data-close aria-label="Close">×</button>${html}`;
+    pop.hidden = false;
+    const vw = pop.parentElement.clientWidth, vh = pop.parentElement.clientHeight;
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    pop.style.left = `${Math.max(8, Math.min(vw - pw - 8, popAt.x + 16))}px`;
+    pop.style.top = `${Math.max(8, Math.min(vh - ph - 8, popAt.y - 20))}px`;
+  }
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
 
   // ---- loop --------------------------------------------------------------------------------
   readTokens();
@@ -800,6 +941,7 @@
       e.ms = Date.parse(e.t);
       addIssue(e.id);
       if (e.agent && !AGENTS[e.agent]) { meetAgent(e.agent); renderLegend(); }
+      details.delete(e.id);
       let i = EVENTS.length; while (i > 0 && EVENTS[i - 1].ms > e.ms) i--;
       EVENTS.splice(i, 0, e);
       if (i < ptr) rebuild = true;

@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Issue Town</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Cpath d=%27M8 1 15 5v6l-7 4-7-4V5z%27 fill=%27%232f6fd0%27/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
+@font-face { font-family: "Pixelify Sans"; src: url("fonts/PixelifySans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url("fonts/IBMPlexSans.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/IBMPlexMono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/IBMPlexMono-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
 /* Layout: a game screen (the office) beside a clipboard panel (who is where, what just happened). */
 :root {
   --bg: #eef1e8; --panel: #fbfcf8; --fg: #1e2622; --muted: #5c6a62; --line: #d6dccf; --accent: #2f6fd0;
@@ -112,6 +113,28 @@ time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabu
 #legend li { display: flex; align-items: center; gap: 8px; }
 .cap { width: 14px; height: 8px; border-radius: 7px 7px 2px 2px; display: inline-block; }
 .how { font-size: 0.84rem; color: var(--muted); margin: 8px 0 0; }
+.tip .muted, .pop .muted { color: var(--muted); }
+.pop { position: absolute; z-index: 3; width: min(320px, calc(100% - 16px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: 0 10px 28px rgba(0,0,0,0.28); font-size: 0.86rem; }
+.pop h3 { margin: 0 22px 6px 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 1rem; }
+.pop p { margin: 4px 0; }
+.pop .x { position: absolute; top: 6px; right: 8px; border: 0; background: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; padding: 2px 6px; }
+.pop .cap { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.links { display: flex; gap: 12px; flex-wrap: wrap; margin: 8px 0 4px; font-size: 0.84rem; }
+.links a { color: var(--accent, #5b93f0); text-decoration: none; }
+.links a:hover { text-decoration: underline; }
+.acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.act { font: inherit; font-size: 0.82rem; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+.act:hover { border-color: var(--muted); }
+.act.primary { background: var(--accent, #5b93f0); border-color: transparent; color: #fff; }
+.act.armed { background: #d0763a; border-color: transparent; color: #fff; }
+.act:disabled { opacity: 0.6; cursor: wait; }
+.log { max-height: 180px; overflow: auto; margin: 8px 0 0; padding: 8px; border-radius: 6px; background: var(--bg); font: 0.72rem/1.4 "IBM Plex Mono", monospace; white-space: pre-wrap; word-break: break-word; }
+.roomlist { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; }
+.linkish { border: 0; background: none; color: var(--accent, #5b93f0); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+.toasts { position: absolute; right: 10px; bottom: 10px; z-index: 4; display: grid; gap: 6px; max-width: min(420px, calc(100% - 20px)); }
+.toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 8px; padding: 8px 10px; font-size: 0.82rem; box-shadow: 0 6px 18px rgba(0,0,0,0.22); }
+.toast.good { border-left-color: #3fae6b; }
+.toast.bad { border-left-color: #d24b4b; }
 </style>
 </head>
 <body>
@@ -126,6 +149,8 @@ time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabu
       <div class="viewport">
       <canvas id="town" role="img" aria-label="Isometric office: rooms for each stage, issues and agents moving between them. The panel lists the same information as text."></canvas>
         <div class="tip" id="tip" hidden></div>
+        <div class="pop" id="pop" role="dialog" aria-label="Details" hidden></div>
+        <div class="toasts" id="toasts" aria-live="polite"></div>
         <div class="zoom" role="group" aria-label="Zoom">
           <button type="button" id="zout" aria-label="Zoom out">−</button>
           <span id="zoomlevel">100%</span>
@@ -154,7 +179,7 @@ time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabu
       <section class="card" id="detail" aria-live="polite"></section>
       <section class="card"><h2>Just happened</h2><ol id="ticker"></ol></section>
       <section class="card"><h2>Agents</h2><ul id="legend"></ul>
-        <p class="how">Hover anyone on the map for details, click an issue to select it. Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></section>
+        <p class="how">Hover anyone or any room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></section>
     </aside>
   </main>
 </div>

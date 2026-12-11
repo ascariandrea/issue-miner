@@ -23,6 +23,7 @@ test('townEvent: states, launches (agent from the message), QA runs, attention, 
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'resumed by hand')).k, 'resume');
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'E2E QA verdict PASS (exit 0) · /Users/me/run')).note, 'PASS');
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'PR opened: https://github.com/o/r/pull/1')).k, 'pr');
+  assert.deepEqual(townEvent(raw(0, 'ENG-1', 'info', 'Paperclip: WER-1 is with reviewer', { handoff: 'reviewer' })), { t: at(0), id: 'ENG-1', k: 'handoff', agent: 'reviewer' });
   assert.equal(townEvent(raw(0, 'job-qa-1', 'state', 'x', { from: 'a', to: 'b' })), null);
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'tree pulled to the PR head')), null);
 });
@@ -42,6 +43,9 @@ test('foldTown: a stage change ends the session of another stage; attention ends
   assert.equal(s.A.session.agent, 'engineer');
   assert.equal(s.B.session.stage, 'qa-running', 'the QA run starts before the state moves to qa-running');
   assert.equal(s.C.session, null); assert.equal(s.C.attn, 'exited 1');
+  const h = foldTown([{ t: at(0), id: 'D', k: 'state', to: 'coding' }, { t: at(1), id: 'D', k: 'launch', stage: 'coding', agent: 'engineer' }, { t: at(2), id: 'D', k: 'handoff', agent: 'reviewer' }]);
+  assert.deepEqual(h.D.session, { agent: 'reviewer', stage: 'coding', at: at(2) }, 'a hand-off swaps the agent at the desk');
+  assert.equal(foldTown([{ t: at(3), id: 'D', k: 'handoff', agent: 'person' }], h).D.session, null);
 });
 
 test('townData: issues still in play are seeded at the window start; ones that ended before it are left out', () => {
@@ -93,6 +97,47 @@ test('server: page, data, 404 outside the page folder, and new events pushed on 
     const evs = await Promise.race([got, new Promise((_, no) => setTimeout(() => no(new Error('no event on the stream')), 8000))]);
     assert.equal(evs[0].k, 'launch'); assert.equal(evs[0].agent, 'claude:sonnet');
     ctrl.abort();
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('actions: only from our page (token + origin + host), only listed commands, only known issues', async () => {
+  const path = join(state, 'ev3.jsonl');
+  writeFileSync(path, '');
+  const ran = [];
+  const run = async (args) => { ran.push(args); return { code: 0, out: `ran ${args.join(' ')}\nline two` }; };
+  const lifecycle = { 'ENG-9': { state: 'pr-open', title: 'Do the thing', prUrl: 'https://example.test/pr/9', url: 'https://example.test/i/9', attention: 'needs you: see `x`' } };
+  const server = await startTownServer({ port: 0, path, lifecycle, run });
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const html = await (await fetch(`${base}/`)).text();
+    const token = html.match(/name="town-token" content="([0-9a-f]+)"/)[1];
+    const post = (body, headers = {}) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'x-town-token': token, ...headers }, body: JSON.stringify(body) });
+
+    assert.equal((await post({ id: 'ENG-9', action: 'pause' }, { 'x-town-token': 'nope' })).status, 403);
+    assert.equal((await post({ id: 'ENG-9', action: 'pause' }, { origin: 'https://evil.test' })).status, 403);
+    assert.equal((await post({ id: 'ENG-9', action: 'abort' })).status, 400);
+    assert.equal((await post({ id: 'ENG-9', action: 'constructor' })).status, 400);
+    assert.equal((await post({ id: 'ENG-404', action: 'pause' })).status, 404);
+    assert.equal((await post({ id: '--help', action: 'pause' })).status, 404);
+    assert.deepEqual(ran, [], 'nothing ran for a refused request');
+
+    const ok = await (await post({ id: 'ENG-9', action: 'rerun-qa' })).json();
+    assert.equal(ok.ok, true); assert.equal(ok.command, 'issue-miner advance ENG-9 qa-briefing');
+    assert.deepEqual(ran, [['advance', 'ENG-9', 'qa-briefing']]);
+
+    const det = await (await fetch(`${base}/api/issue/ENG-9`)).json();
+    assert.equal(det.title, 'Do the thing'); assert.equal(det.prUrl, 'https://example.test/pr/9'); assert.equal(det.paused, false);
+    assert.equal((await fetch(`${base}/api/issue/ENG-404`)).status, 404);
+    const log = await (await fetch(`${base}/api/log/ENG-9`)).json();
+    assert.deepEqual(ran.at(-1), ['logs', 'ENG-9']); assert.equal(log.lines.at(-1), 'line two');
+
+    // Another Host name (DNS rebinding) gets nothing, not even the page.
+    const { request } = await import('node:http');
+    const status = await new Promise((ok2) => request({ host: '127.0.0.1', port, path: '/', headers: { host: `evil.test:${port}` } }, (r) => { r.resume(); ok2(r.statusCode); }).end());
+    assert.equal(status, 421);
   } finally {
     await new Promise((r) => server.close(r));
   }
