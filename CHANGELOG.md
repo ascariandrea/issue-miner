@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- `issue-miner town`: the lifecycle as an isometric office in the browser (localhost only). Issues walk to the room for their stage, agents come from the lounge to work with them, issues that need you wait in your office. Live from `state/events.jsonl`, with the last `--hours` (12) to replay; `--port` (4477), `--open`.
+
 - Paperclip loop: a hand-off whose wake Paperclip parked (the handing-off run cancelled by the reassignment) is caught sooner: the new agent participant is woken `loop.wakeAfterMin` (now 0.5, was 3) after the hand-off if it has no queued or running run, once per hand-off.
 - Paperclip loop: a round whose participant is a person (a reviewer handed the task to a human) raises an attention line at once ("WER-NN is waiting on you in Paperclip: <link> - <latest comment>") and clears it when the task moves on; that wait does not attach the no-progress watchdog.
 - Paperclip: gateway errors (502/503/504/530) and network errors from the Paperclip API are retried with backoff (5 s doubling to 60 s, up to 5 min) before a poll or stage fails, with one log line when the outage starts and one when it ends. Other errors (4xx) still fail at once.

@@ -11,6 +11,7 @@ import { cmdCleanup, cmdLearn, cmdMissed, cmdRebase, cmdReconcile, cmdReleaseFix
 import { cmdCost, cmdFocus, cmdLifecycle, cmdList, cmdStats, cmdStatus, cmdSummary, cmdTui } from '../lib/commands/status.js';
 import { cmdWait, cmdWatch } from '../lib/commands/watch.js';
 import { cmdPaperclipReattach, cmdPaperclipStage } from '../lib/commands/paperclip.js';
+import { cmdTown } from '../lib/commands/town.js';
 
 const COMMANDS = {
   init: cmdInit,
@@ -28,6 +29,7 @@ const COMMANDS = {
   'on-exit': cmdOnExit,
   'paperclip-stage': cmdPaperclipStage,
   'paperclip-reattach': cmdPaperclipReattach,
+  town: cmdTown,
   'qa-done': cmdQaDone,
   'qa-provisioned': cmdQaProvisioned,
   approve: cmdApprove,

@@ -26,6 +26,7 @@
     "bin/",
     "lib/",
     "tui/",
+    "web/",
     "adapters/command/",
     "agent-settings.json",
     "config.example.json",

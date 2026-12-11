@@ -226,6 +226,7 @@ release-failed ── F (TUI) / `release-fix <ID>` ─▶ release-fixing ─▶ 
 - **What a task cost:** `issue-miner cost` lists every issue and job by what its sessions cost (Claude Code's `total_cost_usd`: the API price of the tokens used, an estimate on a subscription plan), QA runs and report sessions included; `cost <ID>` breaks one down per stage (`--sessions`: per session). The same totals show in `lifecycle`, `status`, job results and the TUI (`+` = sessions still running).
 - **`issue-miner status`**: a one-shot snapshot.
 - **`issue-miner tui`** (or `issue-miner-tui`): Queue / Active / Lifecycle / Jobs tabs grouped by Linear project, a timeline of sessions over the last hours, the selected issue's latest log lines, and keys for the common actions (launch, advance, pause, approve, review/QA jobs, reconcile). `?` opens a panel with every key that works on the current tab; uppercase keys (`X` abort, `D` drop, `R` reconcile) always ask before running.
+- **`issue-miner town`**: the same lifecycle as an isometric office in the browser. Rooms are stages (triage, dev floor, review, QA lab, PR mailroom, launch pad), your office holds whatever waits on you, and the lounge shows which agents are free. Hover for details, zoom and follow an issue, or drag the timeline to replay the last hours.
 - **`issue-miner summary`**: PRs opened and merged, issues worked on (stages, Linear moves, QA verdict, cost), what needs you, total spend. Printed and saved when `watch` stops.
 
 ## One-off PR jobs
@@ -255,6 +256,7 @@ issue-miner logs <job-id> -f                        # follow it, exits when the 
 | `logs [<ID>]` | Live feed (no ID) or an issue's sessions: `-f` follow, `--all` every stage, `--qa` the QA env creation and run logs, the QA agent's live session and the tests so far (`--qa -f` follows them until the QA is over). |
 | `summary` | What happened since the last `watch` start, or `--since 3h \| 2d \| <date>`. |
 | `tui` | Interactive dashboard. |
+| `town` | Issue Town: the lifecycle as an isometric office in the browser, on `http://127.0.0.1:4477/`. Issues walk to the room for their stage, agents come from the lounge to work with them, issues that need you wait in your office. Live from the event feed, with the last 12 h to replay (`--hours N`); `--port N`, `--open`. Serves only on localhost. |
 | `list` / `lifecycle [state]` | The queue in launch order, each issue with why it waits (blocked by which issues and their state, no free slot, paused project, busy project, usage gate) / every tracked issue with its state and cost. The TUI's Queue tab shows the same. |
 | `cost [ID…]` | What issues and jobs cost, most expensive first; with IDs, per stage (`--sessions`: per session). |
 | `stats [--since 7d] [--repo <dir>] [--json]` | Sessions, cost and time per stage, and reviews per coded issue, across all issues: where the money and the time go. |
