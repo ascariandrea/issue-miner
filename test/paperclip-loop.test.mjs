@@ -409,3 +409,45 @@ test('a block the activity puts on the agent ends the round with the agent\'s ow
   assert.equal(rc, 1);
   assert.ok(lines.some((l) => /blocked by the agent: Blocked: needs the scope widened to web\/\./.test(l)), lines.join('\n'));
 });
+
+test('a per-issue maxRounds (state/paperclip/<ID>.task.json) is read on every poll: raising it keeps a live loop going', async () => {
+  const { work } = repo();
+  const over = { status: 'in_review', executionState: { status: 'pending', currentStageType: 'review', changesRequestedCount: 3 } };
+  const fake = fakePaperclip([over, over, { status: 'done', executionState: { status: 'completed', changesRequestedCount: 3 } }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } }; // maxRounds 2
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-50: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-50', run: 'r1', stage: 'coding' });
+  pc.saveIssueTask('ENG-50', { ...pc.readIssueTask('ENG-50'), maxRounds: 6 });
+  const rc = await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-50', run: 'r1', ...quiet });
+  assert.equal(rc, 0);
+  assert.ok(!fake.calls.some((c) => c.method === 'PATCH' && /stopped after/.test(c.body?.comment ?? '')), 'loop not stopped');
+});
+
+test('paperclip-reattach: refuses a run whose waiter already ended; --max-rounds must be a number', () => {
+  const home = mkdtempSync(join(tmpdir(), 'pc-reattach-'));
+  const st = join(home, 'state');
+  mkdirSync(join(st, 'paperclip'), { recursive: true });
+  writeFileSync(join(st, 'lifecycle.json'), JSON.stringify({ 'ENG-60': { state: 'coding', history: [], session: { run: 'zz9', pid: 999999, logPath: join(st, 'x.log') } } }));
+  writeFileSync(join(st, 'paperclip', 'ENG-60-zz9.json'), JSON.stringify({ cwd: home }));
+  writeFileSync(join(st, 'paperclip', 'ENG-60.task.json'), JSON.stringify({ taskId: 't9', rounds: 1 }));
+  const bin = new URL('../bin/issue-miner.js', import.meta.url).pathname;
+  const run = (...a) => spawnSync(process.execPath, [bin, 'paperclip-reattach', ...a], { encoding: 'utf8', env: { ...process.env, ISSUE_MINER_HOME: home, ISSUE_MINER_STATE_DIR: st } });
+  const r = run('ENG-60', '--max-rounds', '6');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout + r.stderr, /run zz9 has no live waiter \(it ended\); `issue-miner start ENG-60` retries the stage/);
+  assert.match(run('ENG-60', '--max-rounds', 'x').stdout + run('ENG-60', '--max-rounds', 'x').stderr, /Usage: issue-miner paperclip-reattach/);
+});
+
+test('a local branch behind origin (a remote round pushed more) is fast-forwarded, not pushed', async () => {
+  const { work, origin } = repo();
+  sh(work, 'push', '-q', 'origin', 'feature/eng-1');
+  const other = join(mkdtempSync(join(tmpdir(), 'pc-loop-other-')), 'o');
+  spawnSync('git', ['clone', '-q', '-b', 'feature/eng-1', origin, other]);
+  sh(other, 'config', 'user.email', 't@t'); sh(other, 'config', 'user.name', 't');
+  writeFileSync(join(other, 'b.txt'), 'b\n'); sh(other, 'add', '.'); sh(other, 'commit', '-qm', 'remote round'); sh(other, 'push', '-q', 'origin', 'feature/eng-1');
+  const remoteHead = sh(other, 'rev-parse', 'HEAD');
+  fakePaperclip([{ status: 'done' }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-70: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-70', run: 'r1', stage: 'coding' });
+  assert.equal(sh(work, 'rev-parse', 'HEAD'), remoteHead, 'caught up with origin');
+  assert.equal(sh(origin, 'rev-parse', 'feature/eng-1'), remoteHead, 'origin untouched');
+});

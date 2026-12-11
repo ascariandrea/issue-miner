@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- One session per issue now covers Paperclip waiters: while a `paperclip-stage <ID> --run <run>` of this state dir runs (resumed or reattached under another pid), `watch` waits instead of launching another stage, and `start` refuses.
+
+- Paperclip: a stage whose local branch is behind origin (a remote round pushed more) fast-forwards it instead of failing on a non-fast-forward push.
+
+- `advance <ID> qa-briefing --force`: QA runs again on the same target even if its last run there was BLOCKED and nothing looks changed (a fix outside what the QA adapter can see, e.g. shared infra); the adapter gets `lc.qaForceTarget` for that one run and no fallback target is tried.
+
+- `issue-miner paperclip-reattach <ID> [--max-rounds N]`: swap a running Paperclip stage's waiter for one on the current code (no on-exit, the task untouched) and raise the issue's review-round limit; the limit is now read on every poll.
+
 - Paperclip: the shared task rules ask for one root install with the lockfile (no partial installs first) and `pnpm exec` / `pnpm dlx` instead of `npx` in pnpm repos.
 
 - Paperclip: in an isolated (git worktree) workspace the agent stays on the branch Paperclip gave it (switching it fails the run: "Workspace branch changed while remote work was running") and resets it to the issue branch; pushes go to `HEAD:<branch>`.
