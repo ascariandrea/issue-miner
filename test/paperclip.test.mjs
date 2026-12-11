@@ -134,3 +134,23 @@ test('runsCost: sums usageJson costs over runs, null when none report one', asyn
   assert.equal(runsCost([{ usageJson: {} }, {}]), null);
   assert.equal(runsCost(undefined), null);
 });
+
+test('on-exit of a failed Paperclip stage: the reason it left (diverged branch, task still live…) is the attention line', async () => {
+  const { isolatedEnv } = await import('./helpers/isolated-env.mjs');
+  const { mkdtempSync: mk, mkdirSync: mkd, writeFileSync: wr, readFileSync: rd } = await import('node:fs');
+  const { tmpdir: td } = await import('node:os');
+  const { join: j } = await import('node:path');
+  const { spawnSync: run } = await import('node:child_process');
+  const st = mk(j(td(), 'pc-onexit-'));
+  mkd(j(st, 'paperclip'), { recursive: true });
+  const lifecycle = (run_) => ({ 'ENG-1': { state: 'coding', history: [], session: { run: run_, stage: 'coding', pid: 999999 } }, 'ENG-2': { state: 'coding', history: [], session: { run: 'r2', stage: 'coding', pid: 999999 } } });
+  wr(j(st, 'lifecycle.json'), JSON.stringify(lifecycle('r1')));
+  wr(j(st, 'paperclip', 'ENG-1-r1.attention.json'), JSON.stringify({ attention: 'issue-miner stopped waiting after 480 min, but Paperclip task WER-1 is still live (in_review). `issue-miner start ENG-1` waits on that round again.' }));
+  const env = isolatedEnv({ state: st });
+  const bin = new URL('../bin/issue-miner.js', import.meta.url).pathname;
+  run(process.execPath, [bin, 'on-exit', 'ENG-1', '--rc', '124', '--run', 'r1'], { encoding: 'utf8', env });
+  run(process.execPath, [bin, 'on-exit', 'ENG-2', '--rc', '1', '--run', 'r2'], { encoding: 'utf8', env });
+  const lc = JSON.parse(rd(j(st, 'lifecycle.json'), 'utf8'));
+  assert.match(lc['ENG-1'].attention, /^the coding stage stopped \(exit 124\): issue-miner stopped waiting after 480 min, but Paperclip task WER-1 is still live/);
+  assert.match(lc['ENG-2'].attention, /the coding session exited with code 1/, 'no reason recorded: the generic line');
+});
