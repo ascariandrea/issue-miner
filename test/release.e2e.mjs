@@ -40,6 +40,18 @@ if [ "$1" = api ]; then
     */compare/*) r="\${2##*/compare/}"; a="\${r%%...*}"; b="\${r##*...}"
       if [ "$a" = "$b" ] || [ "$a" = m3rg3 ]; then echo '{"status":"ahead"}'; else echo '{"status":"behind"}'; fi; exit 0 ;;
     */commits/v1.0.0) echo '{"sha":"t4g"}'; exit 0 ;;
+    # The repo's workflows: a deploy pipeline unless FAKE_WORKFLOWS says lint-only or none.
+    */contents/.github/workflows/*)
+      case "\${FAKE_WORKFLOWS:-deploy}" in
+        lint) printf 'name: lint\non: push\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run lint\n' ;;
+        *) printf 'name: ci-api\njobs:\n  common:\n    uses: acme/workflows/.github/workflows/common.yml@main\n' ;;
+      esac; exit 0 ;;
+    */contents/.github/workflows\?*)
+      case "\${FAKE_WORKFLOWS:-deploy}" in
+        none) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+        lint) echo '[{"name":"lint.yaml","path":".github/workflows/lint.yaml","type":"file"}]' ;;
+        *) echo '[{"name":"ci-api.yml","path":".github/workflows/ci-api.yml","type":"file"}]' ;;
+      esac; exit 0 ;;
   esac
 fi
 exec "${base}" "$@"`);
@@ -202,4 +214,18 @@ test('reconcile <ID> (TUI c) on an issue following its release leaves it there, 
   assert.ok(lc.state.startsWith('release-'), lc.state);
   assert.equal(lc.history.filter((h) => h.state === 'merged').length, 1, 'merged once, never again');
   removeRoot(t.root);
+});
+
+test('a repo with no deploy workflow (a test suite): its stages are skipped and it is released at once, no "no deploy after N min"', async () => {
+  for (const kind of ['lint', 'none']) {
+    const t = await mergedAndTracked({ FAKE_WORKFLOWS: kind });
+    poll(t);
+    const lc = await at(t, 'released', null, `released (${kind})`);
+    assert.deepEqual(lc.release.history.map((h) => [h.stage, Boolean(h.noDeploy)]), [['staging', true], ['production', true]]);
+    assert.equal(lc.attention ?? null, null);
+    const ev = readFileSync(join(t.state, 'events.jsonl'), 'utf8');
+    assert.match(ev, /staging: acme\/demo has no workflow that deploys/);
+    assert.match(ev, /released: acme\/demo has no deploy to follow \(staging, production skipped\)/);
+    removeRoot(t.root);
+  }
 });
