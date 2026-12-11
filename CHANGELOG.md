@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Commit messages and PR titles are checked by commitlint (Conventional Commits): a husky `commit-msg` hook locally, a `commitlint` job in CI. CI tests run on Ubuntu only.
 - `issue-miner town`: the lifecycle as an isometric office in the browser (localhost only). Issues walk to the room for their stage, agents come from the lounge to work with them, issues that need you wait in your office. Live from `state/events.jsonl`, with the last `--hours` (12) to replay; `--port` (4477), `--open`. Click an issue, agent or room for a card: links to the PR and the issue, the latest log, and actions (start or retry the stage, pause, resume, approve the plan, re-run QA; the last two ask to confirm). Actions run the matching `issue-miner` command and are accepted only from the page the server served (per-run token, Origin and Host checks). Fonts are bundled, so the page needs no network. Issues waiting on a release stay on the release pad (their deploy notes show as a `!`, not a trip to your office), with the stage, phase and since-when on their card, and a Mark released button (`advance <ID> released`).
 - Paperclip: a hand-off inside the review loop (engineer, reviewer, a person) is logged as an event, and the town moves the agent at the desk.
 

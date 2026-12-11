@@ -27,7 +27,7 @@ Node.js ≥ 24 and pnpm are required. The tests are offline: they use a fake age
    - lifecycle behaviour in `test/lifecycle.e2e.mjs`, using the harness in `test/helpers/e2e.mjs`.
 4. Update `README.md`, `docs/` and `CHANGELOG.md` (under "Unreleased") when behaviour, config or commands change.
 5. Run `pnpm test` and make sure it passes.
-6. Use [Conventional Commits](https://www.conventionalcommits.org) for commit messages and the PR title (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
+6. Use [Conventional Commits](https://www.conventionalcommits.org) for commit messages and the PR title (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `build:`, `ci:`). [commitlint](https://commitlint.js.org) checks them: `pnpm install` sets up a `commit-msg` hook (husky), and CI checks every commit of a PR and its title. Config: `commitlint.config.js`.
 
 ## Code layout
 
