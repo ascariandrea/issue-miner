@@ -15,12 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        node: [20, 22, 24]
-        include:
-          # macOS: the terminal / notification code paths and BSD tools in the e2e fakes.
-          - os: macos-latest
-            node: 24
+        # macOS: the terminal / notification code paths and BSD tools in the e2e fakes.
+        os: [ubuntu-latest, macos-latest]
+        node: [24]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Node.js 24 or later is required (`engines.node` `>=24`); CI tests Node 24 on Linux and macOS.
+
 - Paperclip: `paperclip.skill` is now off by default (rules inline): Paperclip's sandboxed Claude may not load company skills. With it on, a run reporting "Unknown skill" switches later tasks back to inline rules.
 - Paperclip: task text no longer names the local worktree in any spelling (e.g. `../<home>/state/worktrees/<ID>/<repo>`); the agent checks out the branch itself.
 

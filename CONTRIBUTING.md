@@ -16,7 +16,7 @@ pnpm install
 pnpm test
 ```
 
-Node.js ≥ 20 and pnpm are required. The tests are offline: they use a fake agent CLI, a fake `gh` and a fake QA run against temporary git repos, and never call Linear or GitHub.
+Node.js ≥ 24 and pnpm are required. The tests are offline: they use a fake agent CLI, a fake `gh` and a fake QA run against temporary git repos, and never call Linear or GitHub.
 
 ## Making a change
 

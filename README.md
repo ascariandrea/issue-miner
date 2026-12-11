@@ -47,7 +47,7 @@ Each stage runs in a fresh [Claude Code](https://claude.com/claude-code) session
 
 ## Requirements
 
-- Node.js ≥ 20 and [pnpm](https://pnpm.io)
+- Node.js ≥ 24 and [pnpm](https://pnpm.io)
 - [Claude Code](https://claude.com/claude-code) (`claude`), logged in
 - [GitHub CLI](https://cli.github.com) (`gh`), logged in with access to your repos
 - git
