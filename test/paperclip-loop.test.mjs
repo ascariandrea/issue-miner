@@ -248,7 +248,8 @@ test('task text never names the local worktree, in any spelling: the agent check
   assert.ok(!d.includes(work));
   assert.match(d, /WORKDIR: <repo checkout> — a dedicated git worktree/);
   assert.match(d, /git -C <repo checkout> log/);
-  assert.match(d, /git fetch origin`, then `git checkout -B feature\/eng-1 origin\/feature\/eng-1 --ignore-other-worktrees`/);
+  assert.match(d, /`git fetch origin feature\/eng-1`\. If you are on the repo's default branch \(a shared checkout\): `git checkout -B feature\/eng-1 origin\/feature\/eng-1`\. Otherwise Paperclip gave you a branch of your own: stay on it \(switching it fails the run\) and `git reset --hard origin\/feature\/eng-1`/);
+  assert.match(d, /git push origin HEAD:feature\/eng-1/);
 });
 
 test('an agent without the skill ("Unknown skill"): later tasks inline the rules, until the skill changes', async () => {
@@ -361,4 +362,50 @@ test('the shared rules say: one root install with the lockfile, and pnpm exec in
     assert.match(text, /Install dependencies once, after the setup: one install at the repo root with its lockfile \(e\.g\. `pnpm install --frozen-lockfile`\)\. No partial or filtered installs first\./);
     assert.match(text, /never use `npx`: run tools with `pnpm exec <bin>`/);
   }
+});
+
+test('Paperclip\'s "## Workspace Ready" note under the agent\'s name is not the agent blocking: the activity says who did', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'blocked' }]);
+  const later = () => new Date(Date.now() + 1000).toISOString();
+  let retried = false;
+  const restore = withRoutes((path, method, body) => {
+    if (path === '/issues/t1' && method === 'PATCH' && body?.comment?.includes('retrying')) retried = true;
+    if (path === '/issues/t1' && method === 'GET' && retried) return { ...fake.tasks.t1, status: 'done' };
+    if (/\/issues\/t1\/comments$/.test(path)) return [
+      { createdAt: later(), authorAgentId: 'fse-id', authorType: 'agent', body: '## Workspace Ready\n- Strategy: `git_worktree`' },
+      { createdAt: later(), authorType: 'system', body: 'The task\'s workspace could not be used, so the agent did not start.' },
+    ];
+    if (/\/issues\/t1\/activity$/.test(path)) return [{ createdAt: later(), actorType: 'system', action: 'issue.updated', details: { status: 'blocked', recoveryCause: 'workspace_validation_failed' } }];
+    if (/\/issues\/t1\/runs$/.test(path)) return [];
+    return undefined;
+  });
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-40: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-40', run: 'r1', stage: 'coding' });
+  const lines = [];
+  const rc = await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-40', run: 'r1', ...quiet, log: (m) => lines.push(m) });
+  restore();
+  assert.equal(rc, 0, lines.join('\n'));
+  assert.ok(lines.some((l) => /blocked by Paperclip, not the agent \(workspace_validation_failed\)/.test(l)), lines.join('\n'));
+});
+
+test('a block the activity puts on the agent ends the round with the agent\'s own comment, not Paperclip\'s note', async () => {
+  const { work } = repo();
+  fakePaperclip([{ status: 'blocked' }]);
+  const later = () => new Date(Date.now() + 1000).toISOString();
+  const restore = withRoutes((path) => {
+    if (/\/issues\/t1\/comments$/.test(path)) return [
+      { createdAt: later(), authorAgentId: 'fse-id', body: 'Blocked: needs the scope widened to web/.' },
+      { createdAt: later(), authorAgentId: 'fse-id', body: '## Workspace Ready\n- Branch: x' },
+    ];
+    if (/\/issues\/t1\/activity$/.test(path)) return [{ createdAt: later(), actorType: 'agent', action: 'issue.updated', details: { status: 'blocked' } }];
+    return undefined;
+  });
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-41: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-41', run: 'r1', stage: 'coding' });
+  const lines = [];
+  const rc = await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-41', run: 'r1', ...quiet, log: (m) => lines.push(m) });
+  restore();
+  assert.equal(rc, 1);
+  assert.ok(lines.some((l) => /blocked by the agent: Blocked: needs the scope widened to web\/\./.test(l)), lines.join('\n'));
 });

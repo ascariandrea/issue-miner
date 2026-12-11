@@ -49,7 +49,7 @@ test('buildTaskPrompt: local paths become document keys and the checkout; setup 
     stage: 'fixing', identifier: 'ENG-1', branch: 'feature/eng-1', cwd, docs, setup: ['make bootstrap'],
   });
   assert.match(out, /git checkout -B feature\/eng-1 origin\/feature\/eng-1/);
-  assert.match(out, /1\. `make bootstrap`\.\n2\. In the repo checkout: `git fetch origin`/);
+  assert.match(out, /1\. `make bootstrap`\.\n2\. In the repo checkout: `git fetch origin feature\/eng-1`/);
   assert.match(out, /Push even if the instructions below say not to/);
   assert.match(out, /Never open, mark ready, merge, close or comment on a pull request/);
   assert.doesNotMatch(buildTaskPrompt({ prompt: 'open the PR', stage: 'opening-pr', identifier: 'ENG-1', branch: 'b', cwd, docs: [] }), /Never open, mark ready/);

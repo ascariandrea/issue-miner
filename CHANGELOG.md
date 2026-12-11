@@ -6,7 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Paperclip: the shared task rules ask for one root install with the lockfile (no partial installs first) and `pnpm exec` / `pnpm dlx` instead of `npx` in pnpm repos.
 
-- Paperclip: the task setup checks the branch out with `--ignore-other-worktrees`, so it works in an isolated (git worktree) workspace whose repo has the branch checked out elsewhere.
+- Paperclip: in an isolated (git worktree) workspace the agent stays on the branch Paperclip gave it (switching it fails the run: "Workspace branch changed while remote work was running") and resets it to the issue branch; pushes go to `HEAD:<branch>`.
+- Paperclip loop: who blocked a task comes from its activity (Paperclip's recovery vs the agent), not from comments: Paperclip posts its "## Workspace Ready" note under the agent's name.
 
 - Paperclip loop: a task Paperclip itself blocked (its runs could not start, e.g. `setup_failed`) is put back to todo and the agent woken, up to `paperclip.loop.blockedRetries` (2) times, instead of ending the stage at once. A block the agent decided (it commented this round) still ends it; the stage log now says why the task is blocked.
 
