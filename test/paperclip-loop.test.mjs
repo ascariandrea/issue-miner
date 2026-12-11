@@ -107,7 +107,7 @@ test('a coding round: one task with the review policy, both roles in its descrip
   assert.equal(task.assigneeAgentId, 'fse-id');
   // The shared rules live in the issue-miner-task skill, attached to both agents; the description is short.
   assert.match(task.description, /^issue-miner · ENG-1 · round "coding" · branch `feature\/eng-1`\. Follow your `issue-miner-task` skill/);
-  assert.match(task.description, /## Executor: this round's work\n\n[\s\S]*code it[\s\S]*## Reviewer: how to review this round\n\nreview it/);
+  assert.match(task.description, /## Executor: this round's work\n\n[\s\S]*code it[\s\S]*## Reviewer: how to review this round\n\n- Never reassign the task to a person during review\.[^\n]*\n\nreview it/);
   assert.doesNotMatch(task.description, /Setup, before anything else|Never open, mark ready/);
   const skillPost = fake.calls.find((c) => c.method === 'POST' && /\/skills$/.test(c.path));
   assert.match(skillPost.body.markdown, /Never open, mark ready, merge, close or comment on a pull request/);
@@ -629,4 +629,155 @@ test('the loop waiter: paperclip.loop.timeoutMin, counted from the waiter\'s sta
   assert.match(att, /`issue-miner start ENG-92` waits on that round again \(no new round, no push\)/);
   assert.match(att, /paperclip\.loop\.timeoutMin/);
   assert.ok(lines.some((l) => /timed out after 30 min/.test(l)));
+});
+
+test('the reviewer is told never to hand the task to a person: in the skill, the inline rules and the short description', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'done' }]);
+  const icfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: icfg, profile, cwd: work, prompt: 'Linear issue ENG-100: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-100', run: 'r1', stage: 'coding' });
+  await pc.startPaperclipStage({ cfg, profile, cwd: work, prompt: 'Linear issue ENG-101: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-101', run: 'r1', stage: 'coding' });
+  const rule = "Never reassign the task to a person during review. Put items that need a person under a 'Needs a person' heading; your verdict is always request changes or approve.";
+  for (const text of [fake.tasks.t1.description, fake.tasks.t2.description, pc.taskSkillMarkdown([])]) assert.ok(text.includes(rule), text);
+  // A plain round (no reviewer) does not carry it in its description.
+  const fake2 = fakePaperclip([{ status: 'done' }]);
+  await pc.startPaperclipStage({ cfg: icfg, profile, cwd: work, prompt: 'Linear issue ENG-102: x\nfinal review', identifier: 'ENG-102', run: 'r1', stage: 'final-reviewing' });
+  assert.ok(!fake2.tasks.t1.description.includes(rule));
+});
+
+test('a hand-off whose wake Paperclip parked: the new agent participant is woken ~30 s after it (default), once, and not while a run is live', async () => {
+  const { work } = repo();
+  const review = { status: 'in_review', assigneeAgentId: 'staff-id', executionState: { status: 'pending', currentStageType: 'review', currentParticipant: { type: 'agent', agentId: 'staff-id' } } };
+  const fake = fakePaperclip([review, review, review, review, review, review, { status: 'done', executionState: { status: 'completed' } }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  assert.equal(pc.loopSettings(scfg).wakeAfterMin, 0.5);
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-103: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-103', run: 'r1', stage: 'coding' });
+  let liveRun = false;
+  const restore = withRoutes((path) => (/\/issues\/t1\/runs$/.test(path) ? (liveRun ? [{ agentId: 'staff-id', status: 'running' }] : []) : undefined));
+  const now = Date.now;
+  let t = now();
+  Date.now = () => t;
+  const wakesAt = [];
+  try {
+    // Polls every 20 s: the first wake comes at the second poll after the hand-off (>= 30 s).
+    assert.equal(await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-103', run: 'r1', ...quiet, sleep: async () => { t += 20_000; } }), 0);
+  } finally { Date.now = now; restore(); }
+  for (const c of fake.calls) if (c.method === 'POST' && c.path === '/agents/staff-id/wakeup') wakesAt.push(c);
+  assert.equal(wakesAt.length, 1, 'one wake per hand-off');
+
+  // A live run for the participant: no wake.
+  const { work: w2 } = repo();
+  const fake2 = fakePaperclip([review, review, review, { status: 'done', executionState: { status: 'completed' } }]);
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: w2, prompt: 'Linear issue ENG-104: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-104', run: 'r1', stage: 'coding' });
+  liveRun = true;
+  const restore2 = withRoutes((path) => (/\/issues\/t1\/runs$/.test(path) ? [{ agentId: 'staff-id', status: 'running' }] : undefined));
+  let t2 = now();
+  Date.now = () => t2;
+  try {
+    assert.equal(await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-104', run: 'r1', ...quiet, sleep: async () => { t2 += 20_000; } }), 0);
+  } finally { Date.now = now; restore2(); }
+  assert.ok(!fake2.calls.some((c) => c.method === 'POST' && /wakeup$/.test(c.path)), 'a live run is left alone');
+});
+
+test('loop.wakeAfterMin still sets the hand-off wake delay', async () => {
+  const { work } = repo();
+  const review = { status: 'in_review', executionState: { status: 'pending', currentStageType: 'review', currentParticipant: { type: 'agent', agentId: 'staff-id' } } };
+  const fake = fakePaperclip([review, review, review, review, { status: 'done', executionState: { status: 'completed' } }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false, loop: { ...cfg.paperclip.loop, wakeAfterMin: 5 } } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-105: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-105', run: 'r1', stage: 'coding' });
+  const now = Date.now;
+  let t = now();
+  Date.now = () => t;
+  try {
+    assert.equal(await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-105', run: 'r1', ...quiet, sleep: async () => { t += 20_000; } }), 0);
+  } finally { Date.now = now; }
+  assert.ok(!fake.calls.some((c) => /wakeup$/.test(c.path)), 'only ~80 s of hand-off: under 5 min, no wake');
+});
+
+test('a person as the participant: an attention line at once (task link, latest comment), no watchdog meanwhile, cleared when it moves on', async () => {
+  const { work } = repo();
+  const person = { status: 'in_review', assigneeUserId: 'u1', executionState: { status: 'pending', currentStageType: 'review', currentParticipant: { type: 'user', userId: 'u1' } } };
+  const fake = fakePaperclip([person, person, person, person, person, { status: 'done', executionState: { status: 'completed' } }]);
+  const wcfg = { ...cfg, agents: { ...cfg.agents, pcQa: { agentId: 'qa-id' } }, paperclip: { ...cfg.paperclip, skill: false, loop: { ...cfg.paperclip.loop, watchdog: { agent: 'pcQa', afterMin: 0 } } } };
+  await pc.startPaperclipStage({ cfg: wcfg, profile, cwd: work, prompt: 'Linear issue ENG-106: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-106', run: 'r1', stage: 'coding' });
+  const restore = withRoutes((path) => (/\/issues\/t1\/comments$/.test(path) ? [
+    { createdAt: '2026-01-01T00:00:00Z', authorAgentId: 'staff-id', body: 'older' },
+    { createdAt: '2026-01-01T00:01:00Z', authorAgentId: 'staff-id', body: 'Needs a person:\nconfirm that no client uses me.bookings.' },
+  ] : undefined));
+  const lines = [];
+  const now = Date.now;
+  let t = now();
+  Date.now = () => (t += 1000);
+  try {
+    assert.equal(await pc.waitPaperclipStage({ cfg: wcfg, identifier: 'ENG-106', run: 'r1', ...quiet, log: (m) => lines.push(m) }), 0);
+  } finally { Date.now = now; restore(); }
+  const said = lines.filter((l) => /is waiting on you in Paperclip/.test(l));
+  assert.deepEqual(said, ['WER-1 is waiting on you in Paperclip: https://pc.test/issues/WER-1 - Needs a person: confirm that no client uses me.bookings.'], 'once per hand-off');
+  const ev = readFileSync(join(state, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.id === 'ENG-106');
+  assert.ok(ev.some((e) => e.type === 'attention' && /WER-1 is waiting on you in Paperclip/.test(e.msg)));
+  assert.ok(!fake.calls.some((c) => /\/watchdog$/.test(c.path)), 'waiting on a person is not "no progress"');
+  assert.ok(lines.some((l) => /no longer waits on a person/.test(l)));
+});
+
+test('transient Paperclip errors (502/503/504/530, network) are retried with backoff, one log line per outage; a 4xx fails at once', async () => {
+  const s = { url: 'https://pc.test', apiKey: 'k', retryForMs: 300_000 };
+  const lines = [];
+  const slept = [];
+  s.log = (m) => lines.push(m);
+  s.sleep = async (ms) => { slept.push(ms); };
+  const base = globalThis.fetch;
+  const answers = [
+    () => ({ ok: false, status: 502, text: async () => 'Bad gateway' }),
+    () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); },
+    () => ({ ok: false, status: 530, text: async () => '' }),
+    () => ({ ok: true, status: 200, text: async () => '{"id":"t1"}' }),
+  ];
+  let i = 0;
+  globalThis.fetch = async () => answers[i++]();
+  try {
+    assert.deepEqual(await pc.api(s, 'GET', '/issues/t1'), { id: 't1' });
+    assert.deepEqual(slept, [5_000, 10_000, 20_000], 'backoff');
+    assert.equal(lines.length, 2, lines.join('\n'));
+    assert.match(lines[0], /^paperclip unreachable \(GET \/issues\/t1: paperclip GET \/issues\/t1: 502 Bad gateway\): retrying for up to 5 min/);
+    assert.match(lines[1], /^paperclip reachable again after \d+ s \(3 retries\)/);
+
+    // A 4xx: no retry.
+    i = 0; slept.length = 0; lines.length = 0;
+    globalThis.fetch = async () => { i += 1; return { ok: false, status: 409, text: async () => 'conflict' }; };
+    await assert.rejects(pc.api(s, 'PATCH', '/issues/t1', {}), /409 conflict/);
+    assert.deepEqual([i, slept.length, lines.length], [1, 0, 0]);
+
+    // An outage longer than the budget: it gives up, the caller sees the error.
+    const now = Date.now;
+    let t = now();
+    Date.now = () => t;
+    s.sleep = async (ms) => { t += ms; };
+    i = 0;
+    globalThis.fetch = async () => { i += 1; return { ok: false, status: 503, text: async () => 'down' }; };
+    try {
+      await assert.rejects(pc.api(s, 'GET', '/issues/t1'), /503 down/);
+    } finally { Date.now = now; }
+    assert.ok(i >= 5 && i <= 9, `attempts within ~5 min: ${i}`);
+    assert.equal(lines.length, 2, 'one line when it starts, one when it gives up');
+    assert.match(lines[1], /still unreachable after \d+ s: giving up/);
+  } finally { globalThis.fetch = base; }
+  assert.equal(pc.isTransient(new Error('paperclip GET /x: 404 nope')), false);
+  assert.equal(pc.isTransient(Object.assign(new Error('x'), { code: 'ETIMEDOUT' })), true);
+});
+
+test('a waiter rides out a gateway outage: the round goes on instead of a failed poll', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'in_progress' }, { status: 'done' }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-107: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-107', run: 'r1', stage: 'coding' });
+  const inner = globalThis.fetch;
+  let down = 3;
+  globalThis.fetch = async (url, opts = {}) => ((opts.method ?? 'GET') === 'GET' && /\/issues\/t1$/.test(url) && down-- > 0 ? { ok: false, status: 502, text: async () => 'Bad gateway' } : inner(url, opts));
+  const lines = [];
+  const rc = await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-107', run: 'r1', ...quiet, log: (m) => lines.push(m) });
+  globalThis.fetch = inner;
+  assert.equal(rc, 0);
+  assert.ok(!lines.some((l) => /poll failed/.test(l)), lines.join('\n'));
+  assert.equal(lines.filter((l) => /paperclip unreachable/.test(l)).length, 1);
+  assert.ok(fake.calls.length > 0);
 });
