@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@inquirer/prompts": "^7.5.0",
-    "@linear/sdk": "^39.0.0",
+    "@linear/sdk": "^104.1.0",
     "chalk": "^6.0.1",
     "dotenv": "^18.0.10",
     "htm": "^3.1.1",
