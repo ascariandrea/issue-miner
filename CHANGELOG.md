@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- One session per issue now covers Paperclip waiters: while a `paperclip-stage <ID> --run <run>` of this state dir runs (resumed or reattached under another pid), `watch` waits instead of launching another stage, and `start` refuses.
+
 - Paperclip: a stage whose local branch is behind origin (a remote round pushed more) fast-forwards it instead of failing on a non-fast-forward push.
 
 - `advance <ID> qa-briefing --force`: QA runs again on the same target even if its last run there was BLOCKED and nothing looks changed (a fix outside what the QA adapter can see, e.g. shared infra); the adapter gets `lc.qaForceTarget` for that one run and no fallback target is tried.
