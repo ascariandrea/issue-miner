@@ -1,4 +1,4 @@
-Fonts bundled with Issue Town, each under the SIL Open Font License 1.1:
+Fonts bundled with Issue Miner Town, each under the SIL Open Font License 1.1:
 - Pixelify Sans (PixelifySans.woff2)
 - IBM Plex Sans and IBM Plex Mono (IBMPlexSans.woff2, IBMPlexMono-*.woff2)
 

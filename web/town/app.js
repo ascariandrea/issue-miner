@@ -1,4 +1,4 @@
-/* Issue Town — issue-miner's lifecycle as an isometric office (served by `issue-miner town`). */
+/* Issue Miner Town — issue-miner's lifecycle as an isometric office (served by `issue-miner town`). */
 (async () => {
   let DATA;
   try { DATA = await (await fetch('api/town', { cache: 'no-store' })).json(); }
@@ -25,10 +25,15 @@
     { key: 'you', name: 'Your office', x: 0, y: 9, w: 6, h: 6, states: ['awaiting-approval'] },
     { key: 'qa', name: 'QA lab', x: 6, y: 9, w: 6, h: 6, states: ['qa-briefing', 'qa-provisioning', 'qa-running'] },
     { key: 'mail', name: 'PR mailroom', x: 12, y: 9, w: 4, h: 6, states: ['opening-pr', 'pr-open', 'pr-rebasing'] },
-    { key: 'launch', name: 'Launch pad', x: 16, y: 9, w: 6, h: 6, states: ['merged', 'release-waiting', 'release-monitoring', 'released', 'release-failed'] },
+    { key: 'launch', name: 'Release pad', x: 16, y: 9, w: 6, h: 6, states: ['merged', 'release-waiting', 'release-monitoring', 'released', 'release-failed'] },
   ];
   const ROOM = Object.fromEntries(ROOMS.map((r) => [r.key, r]));
   const roomOfState = (s) => ROOMS.find((r) => r.states.includes(s)) ?? null;
+  // An attention line sends an issue to your office, except while it waits on a release:
+  // those lines are "still watching the deploy" notes, so it stays on the pad with its "!".
+  const STAYS = new Set(['release-waiting', 'release-monitoring']);
+  const needsYou = (s) => Boolean(s?.attn) && !STAYS.has(s.state);
+  const roomFor = (s) => (needsYou(s) ? ROOM.you : roomOfState(s?.state));
   const top = (r) => r.y === 0;
   const doorIn = (r) => ({ x: r.x + r.w / 2, y: top(r) ? r.y + r.h - 0.6 : r.y + 0.6 });
   const roomAt = (p) => ROOMS.find((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) ?? null;
@@ -135,7 +140,7 @@
       const s = snap[id];
       if (!s.seen) continue;
       if (EXIT_STATES.has(s.state) && !s.attn) { out[id] = EXIT; continue; }
-      const r = s.attn ? ROOM.you : roomOfState(s.state);
+      const r = roomFor(s);
       (byRoom[r ? r.key : 'hall'] ??= []).push(id);
     }
     for (const [k, ids] of Object.entries(byRoom)) {
@@ -453,7 +458,7 @@
     box(YOU_DESK.x + 1.8, YOU_DESK.y + 0.08, 0.3, 0.26, 4, C['--warn'], 24);
     box(YOU_DESK.x + 0.3, YOU_DESK.y + 0.15, 0.8, 0.08, 13, shade(C['--wall'], -0.55), 15);
     poly([P(YOU_DESK.x + 0.35, YOU_DESK.y + 0.23, 16.5), P(YOU_DESK.x + 1.05, YOU_DESK.y + 0.23, 16.5), P(YOU_DESK.x + 1.05, YOU_DESK.y + 0.23, 27), P(YOU_DESK.x + 0.35, YOU_DESK.y + 0.23, 27)], C['--screen']);
-    const waiting = IDS.filter((id) => snap[id].attn).length;
+    const waiting = IDS.filter((id) => needsYou(snap[id])).length;
     for (let i = 0; i < Math.min(waiting, 5); i++) box(YOU_DESK.x + 1.25, YOU_DESK.y + 0.45, 0.45, 0.35, 1.4, i % 2 ? C['--paper'] : shade(C['--paper'], -0.08), 14 + i * 1.4);
   }
   function plant(x, y, s = 1) {
@@ -750,9 +755,9 @@
     you: 'Issues waiting for you: a plan to approve, a question, a failure.',
     qa: 'The QA agent tests the change end to end.',
     mail: 'The PR is open and waits for review and merge.',
-    launch: 'Merged work waits for the release and is watched after it.',
+    launch: 'Merged work waits here for its deploys and release (release-waiting), and is watched after it (release-monitoring).',
   };
-  const inRoom = (r) => IDS.filter((id) => snap[id]?.seen && !sprites.get(id)?.gone && (snap[id].attn ? ROOM.you : roomOfState(snap[id].state)) === r);
+  const inRoom = (r) => IDS.filter((id) => snap[id]?.seen && !sprites.get(id)?.gone && roomFor(snap[id]) === r);
   function tipText(sp) {
     if (sp.kind === 'room') {
       const n = inRoom(sp.room).length;
@@ -760,7 +765,8 @@
     }
     if (sp.kind === 'issue') {
       const s = snap[sp.id];
-      return `<b>${sp.id}</b>${TITLES[sp.id] ? `<br>${esc(TITLES[sp.id].slice(0, 70))}` : ''}<br>${esc(s.state ?? 'arriving')}${s.session ? ` · with ${agentInfo(s.session.agent).label}` : ''}${s.attn ? `<br><span class="warn">needs you: ${esc(s.attn)}</span>` : ''}<br><span class="muted">click for details and actions</span>`;
+      if (/^release-|^merged$/.test(s.state ?? '') && !details.has(sp.id)) loadDetails(sp.id);
+      return `<b>${sp.id}</b>${TITLES[sp.id] ? `<br>${esc(TITLES[sp.id].slice(0, 70))}` : ''}<br>${esc(s.state ?? 'arriving')}${releaseLine(details.get(sp.id)) ? ` · ${releaseLine(details.get(sp.id))}` : ''}${s.session ? ` · with ${agentInfo(s.session.agent).label}` : ''}${s.attn ? `<br><span class="warn">${needsYou(s) ? 'needs you' : 'note'}: ${esc(s.attn)}</span>` : ''}<br><span class="muted">click for details and actions</span>`;
     }
     const mins = sp.at ? Math.round((curT - sp.at) / 60000) : 0;
     return `<b>${esc(agentInfo(sp.agent).long)}</b><br>${sp.leaving ? 'heading back to the lounge' : `on ${sp.id} for ${mins} min`}<br><span class="muted">click to jump to its issue</span>`;
@@ -768,8 +774,8 @@
 
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   function stateChip(s) {
-    const r = s.attn ? ROOM.you : roomOfState(s.state);
-    return `<span class="chip${s.attn ? ' need' : ''}" style="--chip:var(--r-${r ? r.key : 'lounge'})">${s.attn ? 'needs you' : esc(s.state ?? 'arriving')}</span>`;
+    const r = roomFor(s);
+    return `<span class="chip${needsYou(s) ? ' need' : ''}" style="--chip:var(--r-${r ? r.key : 'lounge'})">${needsYou(s) ? 'needs you' : `${esc(s.state ?? 'arriving')}${s.attn ? ' !' : ''}`}</span>`;
   }
   function describe(e) {
     const ag = e.agent ? agentInfo(e.agent).label : '';
@@ -808,14 +814,15 @@
     $('ticker').innerHTML = recent.map((e) => `<li><time>${hhmm(e.ms)}</time><span class="id">${esc(e.id.replace(/^[A-Za-z]+-/, ''))}</span><span class="what">${describe(e)}</span></li>`).join('') || '<li class="empty">Nothing yet. Press Play.</li>';
     const s = snap[selected];
     const mine = EVENTS.slice(0, ptr).filter((e) => e.id === selected && !e.seed).slice(-5).reverse();
-    const r = s.attn ? ROOM.you : roomOfState(s.state);
+    const r = roomFor(s);
     $('detail').innerHTML = `<h3><span class="dot" style="background:var(--i${colorIndex[selected] + 1})"></span>${selected}</h3>
       ${TITLES[selected] ? `<p class="title">${esc(TITLES[selected])}</p>` : ''}
       <dl>
         <dt>Stage</dt><dd>${s.seen ? esc(s.state ?? 'arriving') : 'not started yet'}</dd>
         <dt>Room</dt><dd>${r ? r.name : 'Hallway'}</dd>
         <dt>With</dt><dd>${s.session ? `${agentInfo(s.session.agent).long}, ${Math.round((curT - s.session.at) / 60000)} min` : 'nobody right now'}</dd>
-        ${s.attn ? `<dt>Needs you</dt><dd class="warn">${esc(s.attn)}</dd>` : ''}
+        ${s.attn ? `<dt>${needsYou(s) ? 'Needs you' : 'Note'}</dt><dd class="warn">${esc(s.attn)}</dd>` : ''}
+        ${releaseLine(details.get(selected)) ? `<dt>Release</dt><dd>${releaseLine(details.get(selected))}</dd>` : ''}
         ${s.verdict ? `<dt>Last QA</dt><dd>${esc(s.verdict)}</dd>` : ''}
         ${s.paused ? '<dt>Paused</dt><dd>yes, by hand</dd>' : ''}
       </dl>
@@ -847,9 +854,17 @@
     if (paused) out.push({ action: 'resume', label: 'Resume', primary: true, hint: 'Lets the watcher pick it up again.' });
     // `start` only runs agent stages; the server says which states are (AGENT_STAGES).
     else if (!running && d?.agentStage) out.push({ action: 'start', label: s.attn ? 'Retry stage' : 'Start stage now', primary: Boolean(s.attn), hint: `Starts ${st} now (or queues it if every slot is busy).` });
-    if (/^qa-|pr-open|final-review/.test(st ?? '') || d?.qa) out.push({ action: 'rerun-qa', label: 'Re-run QA', confirm: true, hint: 'Writes a new QA brief and runs QA again.' });
+    if (STAYS.has(st)) out.push({ action: 'mark-released', label: 'Mark released', confirm: true, hint: 'Stops following the release (advance to released), e.g. when it will not deploy.' });
+    if (/^qa-|pr-open|final-review/.test(st ?? '') || (d?.qa && !/^release-|^merged$/.test(st ?? ''))) out.push({ action: 'rerun-qa', label: 'Re-run QA', confirm: true, hint: 'Writes a new QA brief and runs QA again.' });
     if (!paused) out.push({ action: 'pause', label: 'Pause', hint: 'The watcher leaves it alone until you resume.' });
     return out;
+  }
+  // "staging deploy of weroad/x, waiting since 10:38" from /api/issue's release block.
+  function releaseLine(d) {
+    const r = d?.release; if (!r) return '';
+    const what = [r.stage, r.phase].filter(Boolean).join(' ') || 'release';
+    const since = r.since ? `, waiting since ${new Date(r.since).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` : '';
+    return esc(`${what}${r.repo ? ` of ${r.repo}` : ''}${since}${r.tag ? ` (tag ${r.tag})` : ''}`);
   }
   const btns = (id) => (TOKEN ? actionsFor(id).map((a) => `<button type="button" class="act${a.primary ? ' primary' : ''}" data-act="${a.action}" data-id="${esc(id)}" data-confirm="${a.confirm ? 1 : ''}" title="${esc(a.hint)}">${esc(a.label)}</button>`).join('') : '');
   const links = (d) => [d?.prUrl && `<a href="${esc(d.prUrl)}" target="_blank" rel="noopener">Open PR ↗</a>`, d?.url && `<a href="${esc(d.url)}" target="_blank" rel="noopener">Open issue ↗</a>`].filter(Boolean).join('');
@@ -899,11 +914,12 @@
     const w = popFor; if (!w) return;
     let html = '';
     if (w.kind === 'issue') {
-      const s = snap[w.id] ?? {}, d = details.get(w.id), r = s.attn ? ROOM.you : roomOfState(s.state);
+      const s = snap[w.id] ?? {}, d = details.get(w.id), r = roomFor(s);
       html = `<h3><span class="dot" style="background:var(--i${(colorIndex[w.id] ?? 0) + 1})"></span>${esc(w.id)} ${s.seen ? stateChip(s) : ''}</h3>
         ${TITLES[w.id] ? `<p class="title">${esc(TITLES[w.id])}</p>` : ''}
         <p class="muted">${r ? esc(r.name) : 'Hallway'}${s.session ? ` · with ${esc(agentInfo(s.session.agent).label)} for ${Math.round((curT - s.session.at) / 60000)} min` : ''}${(d?.paused ?? s.paused) ? ' · paused' : ''}</p>
-        ${s.attn ? `<p class="warn">Needs you: ${esc(d?.attention ?? s.attn)}</p>` : ''}
+        ${s.attn ? `<p class="warn">${needsYou(s) ? 'Needs you' : 'Note'}: ${esc(d?.attention ?? s.attn)}</p>` : ''}
+        ${releaseLine(d) ? `<p>Release: ${releaseLine(d)}</p>` : ''}
         ${d?.qa ? `<p class="muted">Last QA: ${esc(d.qa.verdict)}</p>` : ''}
         ${d?.awaitingSlot && !d?.running ? `<p class="muted">Waits for a free session slot; watch starts ${esc(d.state)} then.</p>` : ''}
         <div class="links">${links(d)}<a href="#" data-log="${esc(w.id)}" onclick="return false">Latest log</a></div>

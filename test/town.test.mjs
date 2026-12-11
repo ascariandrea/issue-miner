@@ -73,7 +73,7 @@ test('server: page, data, 404 outside the page folder, and new events pushed on 
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const page = await fetch(`${base}/`);
-    assert.equal(page.status, 200); assert.match(await page.text(), /<title>Issue Town<\/title>/);
+    assert.equal(page.status, 200); assert.match(await page.text(), /<title>Issue Miner Town<\/title>/);
     assert.equal((await fetch(`${base}/app.js`)).status, 200);
     assert.equal((await fetch(`${base}/%2e%2e/town.js`)).status, 404);
     const data = await (await fetch(`${base}/api/town`)).json();
@@ -127,6 +127,8 @@ test('actions: only from our page (token + origin + host), only listed commands,
     const ok = await (await post({ id: 'ENG-9', action: 'rerun-qa' })).json();
     assert.equal(ok.ok, true); assert.equal(ok.command, 'issue-miner advance ENG-9 qa-briefing');
     assert.deepEqual(ran, [['advance', 'ENG-9', 'qa-briefing']]);
+    assert.equal((await (await post({ id: 'ENG-9', action: 'mark-released' })).json()).command, 'issue-miner advance ENG-9 released');
+    ran.pop();
 
     const det = await (await fetch(`${base}/api/issue/ENG-9`)).json();
     assert.equal(det.title, 'Do the thing'); assert.equal(det.prUrl, 'https://example.test/pr/9'); assert.equal(det.paused, false);
@@ -141,4 +143,15 @@ test('actions: only from our page (token + origin + host), only listed commands,
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test('issueDetails: the release block while a release is followed, agentStage for the start button', async () => {
+  const { issueDetails } = await import('../lib/town.js');
+  const rel = { stage: 'staging', phase: 'deploy', since: '2026-01-01T10:00:00Z', repo: 'acme/web', tag: null, history: [] };
+  const d = issueDetails('ENG-7', { state: 'release-waiting', title: 't', release: rel, attention: 'no deploy yet' });
+  assert.deepEqual(d.release, { stage: 'staging', phase: 'deploy', since: '2026-01-01T10:00:00Z', repo: 'acme/web', tag: null });
+  assert.equal(d.agentStage, false);
+  assert.equal(issueDetails('ENG-7', { state: 'release-waiting', attention: 'stuck — `issue-miner advance ENG-7 released` if not' }).attention, 'stuck — issue-miner advance ENG-7 released if not');
+  assert.equal(issueDetails('ENG-8', { state: 'pr-open', release: rel }).release, null, 'only in release states');
+  assert.equal(issueDetails('ENG-9', { state: 'coding' }).agentStage, true);
 });

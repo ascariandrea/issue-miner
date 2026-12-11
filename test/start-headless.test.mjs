@@ -1,4 +1,4 @@
-// `start` without a terminal (Issue Town, scripts) cannot ask "launch anyway?" over the
+// `start` without a terminal (Issue Miner Town, scripts) cannot ask "launch anyway?" over the
 // concurrency limit: a tracked issue in an agent stage waits for a slot instead of crashing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
