@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- `issue-miner paperclip-reattach <ID> [--max-rounds N]`: swap a running Paperclip stage's waiter for one on the current code (no on-exit, the task untouched) and raise the issue's review-round limit; the limit is now read on every poll.
+
 - Paperclip: the shared task rules ask for one root install with the lockfile (no partial installs first) and `pnpm exec` / `pnpm dlx` instead of `npx` in pnpm repos.
 
 - Paperclip: in an isolated (git worktree) workspace the agent stays on the branch Paperclip gave it (switching it fails the run: "Workspace branch changed while remote work was running") and resets it to the issue branch; pushes go to `HEAD:<branch>`.
