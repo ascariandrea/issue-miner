@@ -10,13 +10,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: ${{ matrix.os }}
+    # Linux only: macOS runners cost ~10x; macOS paths (terminal, notifications, BSD tools) run locally.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # macOS: the terminal / notification code paths and BSD tools in the e2e fakes.
-        os: [ubuntu-latest, macos-latest]
         node: [24]
     steps:
       - uses: actions/checkout@v7
