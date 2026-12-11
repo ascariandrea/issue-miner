@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Paperclip: `paperclip.skill` is now off by default (rules inline): Paperclip's sandboxed Claude may not load company skills. With it on, a run reporting "Unknown skill" switches later tasks back to inline rules.
+- Paperclip: task text no longer names the local worktree in any spelling (e.g. `../<home>/state/worktrees/<ID>/<repo>`); the agent checks out the branch itself.
+
 - QA briefing can answer "blocked" (a precondition such as an env var or flag the test env will not have): QA stops before creating an env or starting a run.
 - `watch`: a failing Linear poll no longer skips the tick's local work (stages waiting for a slot, PR reconcile, CI waits).
 

@@ -76,7 +76,7 @@ function fakePaperclip(script) {
 }
 
 const cfg = {
-  paperclip: { url: 'https://pc.test', companyId: 'co', pollSec: 0, timeoutMin: 5, loop: { reviewer: 'pcStaff', maxRounds: 2 } },
+  paperclip: { url: 'https://pc.test', companyId: 'co', pollSec: 0, timeoutMin: 5, skill: true, loop: { reviewer: 'pcStaff', maxRounds: 2 } },
   agents: { pcStaff: { agentId: 'staff-id' } },
 };
 const profile = { name: 'pcFse', backend: 'paperclip', agentId: 'fse-id', projectId: 'proj' };
@@ -223,11 +223,60 @@ test('a document the task already has is updated with its latest revision id', a
   assert.equal(put.body.body, '{"round":1}');
 });
 
-test('paperclip.skill false: the shared rules stay inline in the description', async () => {
+test('paperclip.skill unset (the default): the shared rules stay inline in the description', async () => {
   const { work } = repo();
   const fake = fakePaperclip([{ status: 'done' }]);
-  const icfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  const { skill, ...rest } = cfg.paperclip;
+  const icfg = { ...cfg, paperclip: rest };
   await pc.startPaperclipStage({ cfg: icfg, profile, cwd: work, prompt: 'Linear issue ENG-8: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-8', run: 'r1', stage: 'coding' });
   assert.match(fake.tasks.t1.description, /## If you are the executor[\s\S]*Never open, mark ready[\s\S]*code it[\s\S]*## If you are the reviewer[\s\S]*review it/);
   assert.ok(!fake.calls.some((c) => /\/skills/.test(c.path)));
+});
+
+test('task text never names the local worktree, in any spelling: the agent checks out the branch itself', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'done' }]);
+  const icfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  const prompt = [
+    'Linear issue ENG-9: x',
+    'WORKDIR: ../issue-miner/state/worktrees/ENG-9/my — a dedicated git worktree, already on branch `feature/eng-9`.',
+    `Diff: \`git -C ${work} diff origin/main...HEAD\` or \`git -C /home/u/im/state/worktrees/ENG-9/my log\`.`,
+  ].join('\n');
+  await pc.startPaperclipStage({ cfg: icfg, profile, cwd: work, prompt, reviewPrompt: 'review ../issue-miner/state/worktrees/ENG-9/my', identifier: 'ENG-9', run: 'r1', stage: 'coding' });
+  const d = fake.tasks.t1.description;
+  assert.doesNotMatch(d, /state\/worktrees|issue-miner\/state/);
+  assert.ok(!d.includes(work));
+  assert.match(d, /WORKDIR: <repo checkout> — a dedicated git worktree/);
+  assert.match(d, /git -C <repo checkout> log/);
+  assert.match(d, /git fetch origin`, then `git checkout -B feature\/eng-1 origin\/feature\/eng-1`/);
+});
+
+test('an agent without the skill ("Unknown skill"): later tasks inline the rules, until the skill changes', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'blocked' }]);
+  const base = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    const path = new URL(url).pathname.replace(/^\/api/, '');
+    const reply = (obj) => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
+    if (/\/issues\/[^/]+\/runs$/.test(path)) return reply([{ id: 'run1', createdAt: new Date(Date.now() + 1000).toISOString() }]);
+    if (/\/heartbeat-runs\/run1\/log/.test(path)) {
+      const rec = { stream: 'stdout', chunk: '{"type":"user","tool_use_result":"Error: Unknown skill: company/co/issue-miner-task"}\n' };
+      return reply({ content: `${JSON.stringify(rec)}\n` });
+    }
+    return base(url, opts);
+  };
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, loop: undefined } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-10: x\ncode it', identifier: 'ENG-10', run: 'r1', stage: 'coding' });
+  assert.match(fake.tasks.t1.description, /Follow your `issue-miner-task` skill[^\n]*If you do not have that skill, mark this task blocked/);
+  const rc = await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-10', run: 'r1', ...quiet });
+  assert.equal(rc, 1);
+  assert.ok(JSON.parse(readFileSync(join(state, 'paperclip', 'skill.json'), 'utf8')).unavailable);
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-11: x\ncode it', identifier: 'ENG-11', run: 'r1', stage: 'coding' });
+  const d = fake.tasks.t2.description;
+  assert.doesNotMatch(d, /Follow your `issue-miner-task` skill/);
+  assert.match(d, /Setup, before anything else/);
+  // A new skill text (e.g. other setup commands) tries the skill again.
+  await pc.startPaperclipStage({ cfg: { ...scfg, paperclip: { ...scfg.paperclip, setup: ['make env'] } }, profile, cwd: work, prompt: 'Linear issue ENG-12: x\ncode it', identifier: 'ENG-12', run: 'r1', stage: 'coding' });
+  assert.match(fake.tasks.t3.description, /Follow your `issue-miner-task` skill/);
+  globalThis.fetch = base;
 });

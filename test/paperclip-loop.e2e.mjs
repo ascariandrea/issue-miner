@@ -52,7 +52,7 @@ function fakePaperclip(origin, { reviewDoc = true } = {}) {
           Object.assign(t, json);
           // Assigned: the coder works, the reviewer approves (all inside Paperclip).
           if (json.assigneeAgentId && json.status === 'todo') {
-            const branch = /branch `([^`]+)`/.exec(t.description)?.[1];
+            const branch = /git checkout -B (\S+) origin\//.exec(t.description)?.[1];
             agentCommits(origin, branch);
             if (reviewDoc) t.reviewDoc = JSON.stringify({ identifier: 'ENG-1', round: 0, hasIssues: false, severity: 'none', summary: 'clean (paperclip review loop)', issues: [] });
             Object.assign(t, { status: 'done', executionState: { status: 'completed', changesRequestedCount: 0 } });
@@ -97,7 +97,7 @@ async function runLoop({ reviewDoc, summary, finalFinding = false }) {
     // One Paperclip task, with the review policy; no local review session.
     assert.equal(Object.keys(real.tasks).length, 1);
     assert.deepEqual(real.tasks.t1.executionPolicy.stages.map((s) => s.type), ['review']);
-    assert.match(real.tasks.t1.description, /## Reviewer: how to review this round[\s\S]*STAGE: REVIEW/);
+    assert.match(real.tasks.t1.description, /## If you are the reviewer[\s\S]*STAGE: REVIEW/);
     assert.ok(!t.stagesSeen().some((s) => /^STAGE: (CODING|REVIEW)/.test(s)), 'neither coding nor review ran locally');
     const events = readFileSync(join(t.state, 'events.jsonl'), 'utf8');
     assert.match(events, /review skipped: Paperclip's review loop already approved [0-9a-f]{7}/);
