@@ -248,7 +248,7 @@ test('task text never names the local worktree, in any spelling: the agent check
   assert.ok(!d.includes(work));
   assert.match(d, /WORKDIR: <repo checkout> — a dedicated git worktree/);
   assert.match(d, /git -C <repo checkout> log/);
-  assert.match(d, /git fetch origin`, then `git checkout -B feature\/eng-1 origin\/feature\/eng-1`/);
+  assert.match(d, /git fetch origin`, then `git checkout -B feature\/eng-1 origin\/feature\/eng-1 --ignore-other-worktrees`/);
 });
 
 test('an agent without the skill ("Unknown skill"): later tasks inline the rules, until the skill changes', async () => {
@@ -349,4 +349,16 @@ test('a retry on a task left blocked from an earlier round reopens it with the n
   assert.equal(reopen.body.status, 'todo');
   assert.match(reopen.body.comment, /round 2: coding/);
   assert.match(reopen.body.description, /code it again/);
+});
+
+test('the shared rules say: one root install with the lockfile, and pnpm exec instead of npx (inline and skill)', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([{ status: 'done' }]);
+  const icfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: icfg, profile, cwd: work, prompt: 'Linear issue ENG-30: x\ncode it', identifier: 'ENG-30', run: 'r1', stage: 'coding' });
+  await pc.startPaperclipStage({ cfg: icfg, profile, cwd: work, prompt: 'Linear issue ENG-31: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-31', run: 'r1', stage: 'coding' });
+  for (const text of [fake.tasks.t1.description, fake.tasks.t2.description, pc.taskSkillMarkdown(['make env'])]) {
+    assert.match(text, /Install dependencies once, after the setup: one install at the repo root with its lockfile \(e\.g\. `pnpm install --frozen-lockfile`\)\. No partial or filtered installs first\./);
+    assert.match(text, /never use `npx`: run tools with `pnpm exec <bin>`/);
+  }
 });
