@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Paperclip: before a round the branch is fetched first and compared with origin. Ahead: pushed (a fast-forward). Behind: fast-forwarded. Diverged: the stage stops with an attention line saying how to reconcile (never a force-push). A failed fetch stops it too (a stale origin ref is how a push raced the agent), and push errors show git's real reason, not its last `hint:` line.
+- Paperclip loop: a task left blocked is reopened for the new round with a comment that says why it stopped and that the description holds the new context (the Linear issue as it is now). If Paperclip keeps it blocked, issue-miner tries once more with resume intent, then stops with an attention line (also for tasks blocked by other Paperclip tasks). A cancelled task is replaced by a fresh one that points back to it; the issue's review-round limit carries over.
+- Paperclip: a `start` while the same stage's earlier round still runs on Paperclip (its waiter timed out or died; the task is todo, in progress or in review) waits on that round again instead of starting a new one and pushing. The waiter's timeout counts from its own start (a reattached waiter gets its full time); loop mode has its own `paperclip.loop.timeoutMin` (default 480: a whole code → review loop). On timeout, the attention line says the task is still live and that `issue-miner start <ID>` waits on it again.
+
 - One session per issue now covers Paperclip waiters: while a `paperclip-stage <ID> --run <run>` of this state dir runs (resumed or reattached under another pid), `watch` waits instead of launching another stage, and `start` refuses.
 
 - Paperclip: a stage whose local branch is behind origin (a remote round pushed more) fast-forwards it instead of failing on a non-fast-forward push.

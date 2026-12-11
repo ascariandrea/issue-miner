@@ -451,3 +451,182 @@ test('a local branch behind origin (a remote round pushed more) is fast-forwarde
   assert.equal(sh(work, 'rev-parse', 'HEAD'), remoteHead, 'caught up with origin');
   assert.equal(sh(origin, 'rev-parse', 'feature/eng-1'), remoteHead, 'origin untouched');
 });
+
+/** A clone of the repo's origin with one more commit pushed to feature/eng-1 (a remote round). */
+function remoteRound(origin, file = 'b.txt') {
+  const other = join(mkdtempSync(join(tmpdir(), 'pc-loop-other-')), 'o');
+  spawnSync('git', ['clone', '-q', '-b', 'feature/eng-1', origin, other]);
+  sh(other, 'config', 'user.email', 't@t'); sh(other, 'config', 'user.name', 't');
+  writeFileSync(join(other, file), `${file}\n`); sh(other, 'add', '.'); sh(other, 'commit', '-qm', 'remote round'); sh(other, 'push', '-q', 'origin', 'feature/eng-1');
+  return sh(other, 'rev-parse', 'HEAD');
+}
+
+test('a branch that diverged from origin is never pushed (no force-push): the stage stops with an attention line', async () => {
+  const { work, origin } = repo();
+  sh(work, 'push', '-q', 'origin', 'feature/eng-1');
+  const remoteHead = remoteRound(origin);
+  writeFileSync(join(work, 'c.txt'), 'local\n'); sh(work, 'add', '.'); sh(work, 'commit', '-qm', 'local only');
+  const localHead = sh(work, 'rev-parse', 'HEAD');
+  const fake = fakePaperclip([{ status: 'done' }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  const err = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-71: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-71', run: 'r1', stage: 'coding' }).then(() => null, (e) => e);
+  assert.ok(err, 'the stage fails');
+  assert.match(err.attention, /feature\/eng-1 has diverged from origin \(local [0-9a-f]{7}, origin [0-9a-f]{7}\)/);
+  assert.match(err.attention, /never force-pushes/);
+  assert.match(err.attention, /`issue-miner start ENG-71`/);
+  assert.equal(sh(origin, 'rev-parse', 'feature/eng-1'), remoteHead, 'origin untouched');
+  assert.equal(sh(work, 'rev-parse', 'HEAD'), localHead, 'local untouched');
+  assert.equal(fake.calls.length, 0, 'no task touched');
+});
+
+test('a local branch ahead of origin is pushed (a fast-forward); a branch origin lacks is pushed too', async () => {
+  const { work, origin } = repo();
+  assert.equal(pc.syncBranch(work, 'feature/eng-1', 'ENG-72'), 'pushed', 'first round: origin has no branch yet');
+  writeFileSync(join(work, 'c.txt'), 'more\n'); sh(work, 'add', '.'); sh(work, 'commit', '-qm', 'local fix');
+  assert.equal(pc.syncBranch(work, 'feature/eng-1', 'ENG-72'), 'pushed');
+  assert.equal(sh(origin, 'rev-parse', 'feature/eng-1'), sh(work, 'rev-parse', 'HEAD'));
+  assert.equal(pc.syncBranch(work, 'feature/eng-1', 'ENG-72'), 'same');
+  const remoteHead = remoteRound(origin);
+  assert.equal(pc.syncBranch(work, 'feature/eng-1', 'ENG-72'), 'fast-forwarded');
+  assert.equal(sh(work, 'rev-parse', 'HEAD'), remoteHead);
+});
+
+test('an origin that cannot be fetched stops the round before any push (a stale origin ref would race the agent)', () => {
+  const { work } = repo();
+  sh(work, 'remote', 'set-url', 'origin', join(tmpdir(), 'no-such-origin.git'));
+  assert.throws(() => pc.syncBranch(work, 'feature/eng-1', 'ENG-73'), (e) => /could not fetch feature\/eng-1 from origin/.test(e.attention) && /issue-miner start ENG-73/.test(e.attention));
+});
+
+test('a blocked task is reopened for the new round: back to todo, a comment with why it stopped and where the new context is', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-80: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-80', run: 'r1', stage: 'coding' });
+  fake.tasks.t1.status = 'blocked';
+  const restore = withRoutes((path) => {
+    if (/\/issues\/t1\/comments$/.test(path)) return [{ createdAt: new Date(Date.now() + 1000).toISOString(), authorAgentId: 'fse-id', body: 'Blocked: which\nendpoint?' }];
+    if (/\/issues\/t1\/activity$/.test(path)) return [{ createdAt: new Date(Date.now() + 1000).toISOString(), actorType: 'agent', details: { status: 'blocked' } }];
+    return undefined;
+  });
+  const rec = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-80: x\nLinear comments: use /v2', reviewPrompt: 'review it', identifier: 'ENG-80', run: 'r2', stage: 'coding' });
+  restore();
+  assert.equal(rec.taskId, 't1', 'same task');
+  assert.equal(rec.reopenedFrom, 'blocked');
+  assert.equal(fake.tasks.t1.status, 'todo');
+  const reopen = fake.calls.filter((c) => c.method === 'PATCH' && c.body?.reopen).pop().body;
+  assert.match(reopen.comment, /issue-miner round 2: coding/);
+  assert.match(reopen.comment, /Reopened from blocked \(the last round stopped on: Blocked: which endpoint\?\)/);
+  assert.match(reopen.comment, /latest comments included/);
+  assert.match(reopen.description, /use \/v2/);
+  assert.ok(!fake.calls.some((c) => c.body?.resume), 'one PATCH was enough');
+});
+
+test('a blocked task that stays blocked after the reopen: once more with resume intent, then a clear attention line', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-81: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-81', run: 'r1', stage: 'coding' });
+  fake.tasks.t1.status = 'blocked';
+  // Paperclip re-blocks it at once, every time.
+  const restore = withRoutes((path, method) => (path === '/issues/t1' && method === 'GET' ? { ...fake.tasks.t1, status: 'blocked' } : undefined));
+  const err = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-81: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-81', run: 'r2', stage: 'coding' }).then(() => null, (e) => e);
+  restore();
+  assert.ok(err);
+  assert.match(err.attention, /Paperclip keeps task WER-1 blocked: reopening it for round 2 \(coding\) did not stick/);
+  const resume = fake.calls.find((c) => c.method === 'PATCH' && c.body?.resume);
+  assert.equal(resume.body.status, 'todo');
+  assert.ok(resume.body.comment, 'resume needs a comment');
+});
+
+test('a blocked task other Paperclip tasks block (unresolved blockers): an attention line, not a raw 422', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-82: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-82', run: 'r1', stage: 'coding' });
+  fake.tasks.t1.status = 'blocked';
+  const base = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (opts.method === 'PATCH' && JSON.parse(opts.body).reopen) return { ok: false, status: 422, text: async () => '{"error":"Issue is blocked by unresolved blockers"}' };
+    return base(url, opts);
+  };
+  const err = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-82: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-82', run: 'r2', stage: 'coding' }).then(() => null, (e) => e);
+  globalThis.fetch = base;
+  assert.match(err.attention, /WER-1 is blocked by other Paperclip tasks \(unresolved blockers\)/);
+});
+
+test('a cancelled task: the new round goes to a fresh task that points back to it; the per-issue maxRounds carries over', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-83: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-83', run: 'r1', stage: 'coding' });
+  pc.saveIssueTask('ENG-83', { ...pc.readIssueTask('ENG-83'), maxRounds: 6, reviewedHead: 'abc' });
+  fake.tasks.t1.status = 'cancelled';
+  const rec = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-83: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-83', run: 'r2', stage: 'coding' });
+  assert.equal(rec.taskId, 't2');
+  assert.deepEqual(rec.replaced, { taskRef: 'WER-1', why: 'cancelled', maxRounds: 6 });
+  const t = pc.readIssueTask('ENG-83');
+  assert.deepEqual([t.taskId, t.rounds, t.reviewedHead, t.maxRounds], ['t2', 1, null, 6]);
+  assert.match(fake.tasks.t2.comment, /Continues WER-1 \(cancelled\)/);
+  assert.equal(fake.tasks.t1.status, 'cancelled', 'the cancelled task is left alone');
+});
+
+test('a start while the same stage\'s round still runs on Paperclip waits on that round again: no new round, no push', async () => {
+  const { work, origin } = repo();
+  const review = { status: 'in_review', executionState: { status: 'pending', currentStageType: 'review' } };
+  const fake = fakePaperclip([review, review, review, { status: 'done', executionState: { status: 'completed' } }]);
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  const r1 = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-90: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-90', run: 'r1', stage: 'coding' });
+  // The agent pushed meanwhile, and a local commit diverged: a push now would fail (11:21, 13:21).
+  remoteRound(origin);
+  writeFileSync(join(work, 'c.txt'), 'local\n'); sh(work, 'add', '.'); sh(work, 'commit', '-qm', 'local');
+  const before = fake.calls.length;
+  const r2 = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-90: x\ncode it again', reviewPrompt: 'review it', identifier: 'ENG-90', run: 'r2', stage: 'coding' });
+  assert.equal(r2.reattachedFrom, 'r1');
+  assert.match(r2.reattachedStatus, /^in_review/);
+  assert.deepEqual([r2.taskId, r2.startedAt, r2.withReview], [r1.taskId, r1.startedAt, true], 'the live round, as it started');
+  assert.deepEqual(fake.calls.slice(before).map((c) => c.method), ['GET'], 'only a look at the task');
+  assert.equal(pc.readIssueTask('ENG-90').rounds, 1, 'no new round');
+  // Its own run record: the waiter and on-exit of r2 take that round over.
+  assert.equal(await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-90', run: 'r2', ...quiet }), 1, 'done, but the diverged local branch cannot take the agent\'s work');
+});
+
+test('a start of another stage, or after the round ended, is a new round (no reattach)', async () => {
+  const { work } = repo();
+  const fake = fakePaperclip([]); // the task stays as set: todo after each round starts
+  const scfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false } };
+  await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-91: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-91', run: 'r1', stage: 'coding' });
+  const r2 = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-91: x\nfix QA', reviewPrompt: 'review it', identifier: 'ENG-91', run: 'r2', stage: 'qa-fixing' });
+  assert.equal(r2.reattachedFrom, undefined);
+  assert.equal(pc.readIssueTask('ENG-91').rounds, 2);
+  fake.tasks.t1.status = 'done';
+  const r3 = await pc.startPaperclipStage({ cfg: scfg, profile, cwd: work, prompt: 'Linear issue ENG-91: x\nfix QA', reviewPrompt: 'review it', identifier: 'ENG-91', run: 'r3', stage: 'qa-fixing' });
+  assert.equal(r3.reattachedFrom, undefined);
+});
+
+test('the loop waiter: paperclip.loop.timeoutMin, counted from the waiter\'s start; on timeout an attention line says the task is live and how to wait again', async () => {
+  const { work } = repo();
+  const review = { status: 'in_review', executionState: { status: 'pending', currentStageType: 'review' } };
+  fakePaperclip([review]);
+  const tcfg = { ...cfg, paperclip: { ...cfg.paperclip, skill: false, timeoutMin: 1, loop: { ...cfg.paperclip.loop, timeoutMin: 30 } } };
+  assert.equal(pc.loopSettings(tcfg).timeoutMin, 30);
+  assert.equal(pc.loopSettings(cfg).timeoutMin, 480, 'default: a whole review loop');
+  await pc.startPaperclipStage({ cfg: tcfg, profile, cwd: work, prompt: 'Linear issue ENG-92: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-92', run: 'r1', stage: 'coding' });
+  // A round that started long ago (a reattached waiter): the waiter still gets its full time.
+  const file = join(state, 'paperclip', 'ENG-92-r1.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), startedAt: '2020-01-01T00:00:00Z' }));
+  const now = Date.now;
+  let t = now();
+  let polls = 0;
+  Date.now = () => t;
+  const lines = [];
+  try {
+    const rc = await pc.waitPaperclipStage({ cfg: tcfg, identifier: 'ENG-92', run: 'r1', ...quiet, log: (m) => lines.push(m), sleep: async () => { polls += 1; t += 60_000; } });
+    assert.equal(rc, 124);
+  } finally { Date.now = now; }
+  assert.ok(polls >= 29 && polls <= 31, `waited ~30 min, not 1 (polls: ${polls})`);
+  const att = pc.readRunAttention('ENG-92', 'r1');
+  assert.match(att, /issue-miner stopped waiting after 30 min, but Paperclip task WER-1 is still live \(in_review · /);
+  assert.match(att, /`issue-miner start ENG-92` waits on that round again \(no new round, no push\)/);
+  assert.match(att, /paperclip\.loop\.timeoutMin/);
+  assert.ok(lines.some((l) => /timed out after 30 min/.test(l)));
+});
