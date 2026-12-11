@@ -845,7 +845,8 @@
     const out = [];
     if (st === 'awaiting-approval') out.push({ action: 'approve', label: 'Approve plan', primary: true, confirm: true, hint: 'Approves the plan; coding starts next.' });
     if (paused) out.push({ action: 'resume', label: 'Resume', primary: true, hint: 'Lets the watcher pick it up again.' });
-    else if (!running && !['released', 'closed', 'done', 'aborted'].includes(st)) out.push({ action: 'start', label: s.attn ? 'Retry stage' : 'Start stage now', primary: !st || Boolean(s.attn), hint: 'Runs the next step for its current state.' });
+    // `start` only runs agent stages; the server says which states are (AGENT_STAGES).
+    else if (!running && d?.agentStage) out.push({ action: 'start', label: s.attn ? 'Retry stage' : 'Start stage now', primary: Boolean(s.attn), hint: `Starts ${st} now (or queues it if every slot is busy).` });
     if (/^qa-|pr-open|final-review/.test(st ?? '') || d?.qa) out.push({ action: 'rerun-qa', label: 'Re-run QA', confirm: true, hint: 'Writes a new QA brief and runs QA again.' });
     if (!paused) out.push({ action: 'pause', label: 'Pause', hint: 'The watcher leaves it alone until you resume.' });
     return out;
@@ -904,6 +905,7 @@
         <p class="muted">${r ? esc(r.name) : 'Hallway'}${s.session ? ` · with ${esc(agentInfo(s.session.agent).label)} for ${Math.round((curT - s.session.at) / 60000)} min` : ''}${(d?.paused ?? s.paused) ? ' · paused' : ''}</p>
         ${s.attn ? `<p class="warn">Needs you: ${esc(d?.attention ?? s.attn)}</p>` : ''}
         ${d?.qa ? `<p class="muted">Last QA: ${esc(d.qa.verdict)}</p>` : ''}
+        ${d?.awaitingSlot && !d?.running ? `<p class="muted">Waits for a free session slot; watch starts ${esc(d.state)} then.</p>` : ''}
         <div class="links">${links(d)}<a href="#" data-log="${esc(w.id)}" onclick="return false">Latest log</a></div>
         ${TOKEN ? `<div class="acts">${btns(w.id)}</div>` : ''}
         <pre class="log" hidden></pre>`;
