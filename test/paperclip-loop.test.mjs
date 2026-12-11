@@ -677,6 +677,8 @@ test('a hand-off whose wake Paperclip parked: the new agent participant is woken
     assert.equal(await pc.waitPaperclipStage({ cfg: scfg, identifier: 'ENG-104', run: 'r1', ...quiet, sleep: async () => { t2 += 20_000; } }), 0);
   } finally { Date.now = now; restore2(); }
   assert.ok(!fake2.calls.some((c) => c.method === 'POST' && /wakeup$/.test(c.path)), 'a live run is left alone');
+  const hand = readFileSync(join(state, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.id === 'ENG-103' && e.handoff);
+  assert.deepEqual(hand.map((e) => e.handoff), ['pcStaff'], 'one hand-off event, named after the agents profile');
 });
 
 test('loop.wakeAfterMin still sets the hand-off wake delay', async () => {
@@ -715,6 +717,7 @@ test('a person as the participant: an attention line at once (task link, latest 
   assert.deepEqual(said, ['WER-1 is waiting on you in Paperclip: https://pc.test/issues/WER-1 - Needs a person: confirm that no client uses me.bookings.'], 'once per hand-off');
   const ev = readFileSync(join(state, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.id === 'ENG-106');
   assert.ok(ev.some((e) => e.type === 'attention' && /WER-1 is waiting on you in Paperclip/.test(e.msg)));
+  assert.ok(ev.some((e) => e.handoff === 'person' && /WER-1 is with a person/.test(e.msg)), 'the hand-off to a person is in the feed');
   assert.ok(!fake.calls.some((c) => /\/watchdog$/.test(c.path)), 'waiting on a person is not "no progress"');
   assert.ok(lines.some((l) => /no longer waits on a person/.test(l)));
 });

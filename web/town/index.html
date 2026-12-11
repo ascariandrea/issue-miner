@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Issue Miner Town</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Cpath d=%27M8 1 15 5v6l-7 4-7-4V5z%27 fill=%27%232f6fd0%27/%3E%3C/svg%3E">
+<style>
+@font-face { font-family: "Pixelify Sans"; src: url("fonts/PixelifySans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url("fonts/IBMPlexSans.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/IBMPlexMono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/IBMPlexMono-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+/* Layout: a game screen (the office) beside a clipboard panel (who is where, what just happened). */
+:root {
+  --bg: #eef1e8; --panel: #fbfcf8; --fg: #1e2622; --muted: #5c6a62; --line: #d6dccf; --accent: #2f6fd0;
+  --ground: #b9cfa6; --ground-2: #b1c89d; --hall: #e6e1d1; --wall: #cdc5b1; --wall-top: #a99f88;
+  --desk: #b88a58; --screen: #8fd3ff; --skin: #e8b88f; --tag: #26302b; --tag-fg: #f4f6f1; --sel: #2f6fd0;
+  --warn: #e3862a; --ok: #2b9a58; --bad: #d24a4a;
+  --r-triage: #f0dfb8; --r-dev: #cfe0f1; --r-review: #e2d6ef; --r-lounge: #f1d6d0; --r-you: #f6e5a4; --r-qa: #cce8d8; --r-mail: #efdcc5; --r-launch: #d9dde4;
+  --a-sonnet: #d8742a; --a-haiku: #c49a1d; --a-claude: #b5573a; --a-x1: #2f6fd0; --a-x2: #7b4dc4; --a-x3: #c2457a; --a-x4: #3a8f9c; --a-qa: #1e956a;
+  --i1: #e05656; --i2: #2f9bbd; --i3: #7fae32; --i4: #e0a234; --i5: #9b6ad2;
+  --path: #d9cfb4; --code-1: #8fe3a7; --code-2: #ffd27a; --code-3: #9cc8ff; --glass: #a9d8f2; --glass-dusk: #f6b27a;
+  --leaf: #4f9a4a; --leaf-2: #3c7f3b; --trunk: #7a5434; --pot: #c06a45; --rug-you: #d9b35a; --rug-lounge: #b85b5b; --paper: #f7f4ea;
+  --skin-2: #b98264; --h1: #3b2a20; --h2: #c79a4a; --h3: #1f1f24; --h4: #9a4b2a;
+  --display: "Pixelify Sans", "IBM Plex Mono", ui-monospace, monospace;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1514; --panel: #151d1b; --fg: #e3ebe6; --muted: #92a39a; --line: #273431; --accent: #6ea3ff;
+    --ground: #1b2a22; --ground-2: #192720; --hall: #2b2f2b; --wall: #3c423d; --wall-top: #555d56;
+    --desk: #7c5b3a; --screen: #5fb8f2; --skin: #d6a47a; --tag: #e7eee9; --tag-fg: #141b19; --sel: #6ea3ff;
+    --warn: #f09a3e; --ok: #3cba70; --bad: #e86262;
+    --r-triage: #4b4331; --r-dev: #2a3c51; --r-review: #3d3350; --r-lounge: #4c3532; --r-you: #574a20; --r-qa: #24463a; --r-mail: #4a3b2b; --r-launch: #343a45;
+    --a-sonnet: #ec8a3e; --a-haiku: #dcb535; --a-claude: #d06c4c; --a-x1: #5b93f0; --a-x2: #9a72e0; --a-x3: #e0679a; --a-x4: #4fb2c0; --a-qa: #34b884;
+    --i1: #f06c6c; --i2: #4bb4d6; --i3: #98c84a; --i4: #f0b54a; --i5: #b286ec;
+    --path: #3a3a30; --code-1: #6fd48f; --code-2: #f0c060; --code-3: #86b8ff; --glass: #3d6f9a; --glass-dusk: #c2774a;
+    --leaf: #3f7d3c; --leaf-2: #2f632f; --trunk: #5a3f28; --pot: #8e4f34; --rug-you: #8a7034; --rug-lounge: #7a3c3c; --paper: #ece7da;
+    --skin-2: #a8755a; --h1: #2a1d16; --h2: #a98038; --h3: #15151a; --h4: #7d3d22;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1514; --panel: #151d1b; --fg: #e3ebe6; --muted: #92a39a; --line: #273431; --accent: #6ea3ff;
+  --ground: #1b2a22; --ground-2: #192720; --hall: #2b2f2b; --wall: #3c423d; --wall-top: #555d56;
+  --desk: #7c5b3a; --screen: #5fb8f2; --skin: #d6a47a; --tag: #e7eee9; --tag-fg: #141b19; --sel: #6ea3ff;
+  --warn: #f09a3e; --ok: #3cba70; --bad: #e86262;
+  --r-triage: #4b4331; --r-dev: #2a3c51; --r-review: #3d3350; --r-lounge: #4c3532; --r-you: #574a20; --r-qa: #24463a; --r-mail: #4a3b2b; --r-launch: #343a45;
+  --a-sonnet: #ec8a3e; --a-haiku: #dcb535; --a-claude: #d06c4c; --a-x1: #5b93f0; --a-x2: #9a72e0; --a-x3: #e0679a; --a-x4: #4fb2c0; --a-qa: #34b884;
+  --i1: #f06c6c; --i2: #4bb4d6; --i3: #98c84a; --i4: #f0b54a; --i5: #b286ec;
+  --path: #3a3a30; --code-1: #6fd48f; --code-2: #f0c060; --code-3: #86b8ff; --glass: #3d6f9a; --glass-dusk: #c2774a;
+  --leaf: #3f7d3c; --leaf-2: #2f632f; --trunk: #5a3f28; --pot: #8e4f34; --rug-you: #8a7034; --rug-lounge: #7a3c3c; --paper: #ece7da;
+  --skin-2: #a8755a; --h1: #2a1d16; --h2: #a98038; --h3: #15151a; --h4: #7d3d22;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-size: 14px; }
+.badge.live { color: var(--ok); border-color: var(--ok); }
+.badge.off { color: var(--warn); border-color: var(--warn); }
+.title { color: var(--muted); font-size: 0.82rem; margin: -4px 0 8px; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); line-height: 1.45; }
+.app { max-width: 1320px; margin: 0 auto; padding-block: 20px 32px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(1.7rem, 3.2vw, 2.4rem); letter-spacing: 0.02em; margin: 0; }
+header p { margin: 0; color: var(--muted); max-width: 62ch; }
+.badge { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; border: 1px solid var(--line); padding: 2px 8px; border-radius: 99px; color: var(--muted); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; align-items: start; }
+@media (max-width: 920px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.stage { min-width: 0; display: grid; gap: 10px; }
+
+.viewport { position: relative; min-width: 0; }
+.tip { position: absolute; z-index: 2; max-width: 220px; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 0.8rem; box-shadow: 0 6px 18px rgba(0,0,0,0.18); }
+.zoom { position: absolute; right: 10px; top: 10px; display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; font: 0.75rem var(--mono); color: var(--muted); }
+.zoom button { width: 28px; height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: 600 1rem var(--body); cursor: pointer; padding: 0; }
+.zoom button:hover { border-color: var(--accent); }
+.follow { display: flex; align-items: center; gap: 4px; font-family: var(--body); color: var(--fg); padding-left: 4px; border-left: 1px solid var(--line); }
+@media (max-width: 560px) { .follow { display: none; } }
+canvas { touch-action: pan-y; display: block; width: 100%; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.controls button, .controls select { font: 500 0.9rem var(--body); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; }
+.controls button { min-width: 80px; cursor: pointer; }
+.controls button:hover { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.clock { font-family: var(--display); font-size: 1.5rem; font-variant-numeric: tabular-nums; min-width: 4ch; }
+.scrubwrap { flex: 1 1 220px; display: flex; align-items: center; gap: 8px; font: 0.75rem var(--mono); color: var(--muted); min-width: 0; }
+.scrubwrap input { flex: 1; min-width: 0; accent-color: var(--accent); }
+label.speed { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+.panel { display: grid; gap: 14px; min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card h2 { font-family: var(--display); font-weight: 500; font-size: 0.95rem; letter-spacing: 0.06em; text-transform: uppercase; margin: 0 0 8px; color: var(--muted); }
+ul, ol { list-style: none; margin: 0; padding: 0; }
+.issue { width: 100%; display: grid; grid-template-columns: 12px 76px minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; background: none; border: 0; border-radius: 6px; padding: 6px 6px; color: var(--fg); font: inherit; cursor: pointer; }
+.issue:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.issue.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+.id { font-family: var(--mono); font-size: 0.82rem; }
+.who { font-size: 0.78rem; color: var(--muted); }
+.chip { justify-self: start; font: 500 0.74rem var(--mono); padding: 1px 7px; border-radius: 4px; background: var(--chip); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.chip.need { background: var(--warn); color: var(--bg); }
+.chip.idle { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+#detail h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: 600 1rem var(--mono); }
+dl { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 4px 10px; margin: 0 0 10px; font-size: 0.88rem; }
+dt { color: var(--muted); }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.warn { color: var(--warn); }
+.mini li, #ticker li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; font-size: 0.82rem; padding: 3px 0; border-top: 1px dashed var(--line); }
+#ticker li { grid-template-columns: 44px 40px minmax(0, 1fr); }
+#ticker .what, .mini span { min-width: 0; overflow-wrap: anywhere; }
+time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.empty { color: var(--muted); display: block !important; }
+#legend { display: grid; gap: 5px; font-size: 0.84rem; }
+#legend li { display: flex; align-items: center; gap: 8px; }
+.cap { width: 14px; height: 8px; border-radius: 7px 7px 2px 2px; display: inline-block; }
+.how { font-size: 0.84rem; color: var(--muted); margin: 8px 0 0; }
+.tip .muted, .pop .muted { color: var(--muted); }
+.pop { position: absolute; z-index: 3; width: min(320px, calc(100% - 16px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: 0 10px 28px rgba(0,0,0,0.28); font-size: 0.86rem; }
+.pop h3 { margin: 0 22px 6px 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 1rem; }
+.pop p { margin: 4px 0; }
+.pop .x { position: absolute; top: 6px; right: 8px; border: 0; background: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; padding: 2px 6px; }
+.pop .cap { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.links { display: flex; gap: 12px; flex-wrap: wrap; margin: 8px 0 4px; font-size: 0.84rem; }
+.links a { color: var(--accent, #5b93f0); text-decoration: none; }
+.links a:hover { text-decoration: underline; }
+.acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.act { font: inherit; font-size: 0.82rem; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+.act:hover { border-color: var(--muted); }
+.act.primary { background: var(--accent, #5b93f0); border-color: transparent; color: #fff; }
+.act.armed { background: #d0763a; border-color: transparent; color: #fff; }
+.act:disabled { opacity: 0.6; cursor: wait; }
+.log { max-height: 180px; overflow: auto; margin: 8px 0 0; padding: 8px; border-radius: 6px; background: var(--bg); font: 0.72rem/1.4 "IBM Plex Mono", monospace; white-space: pre-wrap; word-break: break-word; }
+.roomlist { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; }
+.linkish { border: 0; background: none; color: var(--accent, #5b93f0); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+.toasts { position: absolute; right: 10px; bottom: 10px; z-index: 4; display: grid; gap: 6px; max-width: min(420px, calc(100% - 20px)); }
+.toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 8px; padding: 8px 10px; font-size: 0.82rem; box-shadow: 0 6px 18px rgba(0,0,0,0.22); }
+.toast.good { border-left-color: #3fae6b; }
+.toast.bad { border-left-color: #d24b4b; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Issue Miner Town</h1>
+    <span class="badge" id="mode">Connecting…</span>
+    <p>Every issue is a visitor walking through the office. It goes to the room for its stage, and an agent comes from the lounge to work with it. A <b class="warn">!</b> means it waits in your office for you.</p>
+  </header>
+  <main class="layout">
+    <section class="stage" aria-label="Office">
+      <div class="viewport">
+      <canvas id="town" role="img" aria-label="Isometric office: rooms for each stage, issues and agents moving between them. The panel lists the same information as text."></canvas>
+        <div class="tip" id="tip" hidden></div>
+        <div class="pop" id="pop" role="dialog" aria-label="Details" hidden></div>
+        <div class="toasts" id="toasts" aria-live="polite"></div>
+        <div class="zoom" role="group" aria-label="Zoom">
+          <button type="button" id="zout" aria-label="Zoom out">−</button>
+          <span id="zoomlevel">100%</span>
+          <button type="button" id="zin" aria-label="Zoom in">+</button>
+          <label class="follow" for="follow"><input type="checkbox" id="follow"> Follow selected</label>
+        </div>
+      </div>
+      <div class="controls">
+        <button type="button" id="play" aria-pressed="true">Pause</button>
+        <button type="button" id="golive" hidden>Back to live</button>
+        <span class="clock" id="clock" aria-live="off">--:--</span>
+        <label class="speed" for="speed">Speed
+          <select id="speed">
+            <option value="live" selected>Live</option>
+            <option value="300">5 min / s</option>
+            <option value="600">10 min / s</option>
+            <option value="1800">30 min / s</option>
+            <option value="60">1 min / s</option>
+          </select>
+        </label>
+        <div class="scrubwrap"><span id="start">--:--</span><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Replay time"><span id="end">--:--</span></div>
+      </div>
+    </section>
+    <aside class="panel">
+      <section class="card"><h2>Issues</h2><ul id="issues"></ul></section>
+      <section class="card" id="detail" aria-live="polite"></section>
+      <section class="card"><h2>Just happened</h2><ol id="ticker"></ol></section>
+      <section class="card"><h2>Agents</h2><ul id="legend"></ul>
+        <p class="how">Hover anyone or any room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></section>
+    </aside>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
