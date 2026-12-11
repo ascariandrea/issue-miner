@@ -54,7 +54,7 @@
     "commitlint": "commitlint"
   },
   "dependencies": {
-    "@inquirer/prompts": "^7.5.0",
+    "@inquirer/prompts": "^9.0.0",
     "@linear/sdk": "^39.0.0",
     "chalk": "^6.0.1",
     "dotenv": "^18.0.10",
