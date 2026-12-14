@@ -159,3 +159,25 @@ test('townReleases: GitHub shows a stage deployed that issue-miner never checked
   assert.equal(by['v1.1.0'].unwatched, null);
   assert.equal(by['v1.1.0'].stages[1].deployed, null);
 });
+
+test('townReleases: shipped and checked → "shipped"; shipped with its last checks skipped → "unchecked" (checkable); buttons per state', async () => {
+  const done = (id, n, skipped) => ({ state: 'released', prUrl: `https://github.com/o/r/pull/${n}`, release: { repo: 'o/r', tag: `v${n}.0.0`, history: [{ stage: 'staging', deploy: { finishedAt: ago(200) }, checks: [{}] }, { stage: 'production', deploy: { finishedAt: ago(100) }, checks: skipped ? [] : [{}], ...(skipped ? { checksSkipped: true } : {}) }] }, history: [{ at: ago(60) }] });
+  const lifecycle = {
+    'ENG-1': done('ENG-1', 1, false),
+    'ENG-2': done('ENG-2', 2, true),
+    'ENG-3': { state: 'release-waiting', prUrl: 'https://github.com/o/r/pull/3', release: { repo: 'o/r', stage: 'staging', phase: 'deploy', mergeSha: 'm3', mergedAt: ago(10) }, history: [{ at: ago(10) }] },
+  };
+  const { gh } = fakeGh({ releases: [
+    { tag_name: 'v1.0.0', name: 'v1.0.0', html_url: 'r1', published_at: ago(150), body: '* a ([#1](x)) ([a](y))' },
+    { tag_name: 'v2.0.0', name: 'v2.0.0', html_url: 'r2', published_at: ago(150), body: '* b ([#2](x)) ([b](y))' },
+  ] });
+  const cfg = { release: { stages: [{ name: 'staging', trigger: 'merge', deployJob: 'deploy-staging' }, { name: 'production', trigger: 'release', deployJob: 'deploy-production' }] } };
+  const { releases } = await townReleases({ lifecycle, cfg, now: NOW, gh });
+  const by = Object.fromEntries(releases.map((g) => [g.tag ?? 'next', g]));
+  assert.equal(by['v1.0.0'].status, 'shipped');
+  assert.deepEqual([by['v1.0.0'].checkable, by['v1.0.0'].releasable, by['v1.0.0'].unchecked], [[], [], []]);
+  assert.equal(by['v2.0.0'].status, 'unchecked');
+  assert.deepEqual([by['v2.0.0'].checkable, by['v2.0.0'].unchecked, by['v2.0.0'].releasable], [['ENG-2'], ['ENG-2'], []]);
+  assert.deepEqual([by.next.checkable, by.next.pollable, by.next.releasable], [['ENG-3'], ['ENG-3'], ['ENG-3']]);
+  assert.deepEqual(releases.map((g) => g.status).slice(-2), ['unchecked', 'shipped'], 'shipped last, unchecked just before');
+});

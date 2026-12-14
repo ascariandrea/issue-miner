@@ -82,6 +82,14 @@ header p { margin: 0; color: var(--muted); max-width: 62ch; }
 }
 @media (max-width: 720px) { .board { grid-template-columns: minmax(0, 1fr); } }
 .stage { min-width: 0; display: grid; gap: 10px; }
+.view { display: grid; gap: 16px; min-width: 0; }
+.view[hidden] { display: none; }
+.tabs { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); align-self: center; }
+.tabs button { font: 600 0.86rem var(--body); color: var(--muted); background: none; border: 0; border-radius: 6px; padding: 6px 14px; min-height: 32px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
+.tabs button:hover:not([aria-selected="true"]) { color: var(--fg); }
+.stats { display: grid; gap: 14px; max-width: 980px; }
+#view-stats .kpis { max-width: 980px; }
 .help { font-size: 0.84rem; color: var(--muted); margin-top: 8px; }
 .help summary { cursor: pointer; color: var(--fg); font-weight: 500; }
 .help summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
@@ -226,6 +234,10 @@ button.kpi:hover { border-color: var(--accent); }
 .rel .rwhen { opacity: 0.8; }
 .rel .runwatched { color: var(--warn); font-size: 0.8rem; margin: 4px 0; }
 .rel .rstage.failed { background: var(--bad); color: var(--bg); border-color: transparent; }
+.rel .racts { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.rel .racts .act { min-height: 30px; }
+.rel .rstage.unchecked, .chip.unchecked { border-style: dashed; }
+.relhidden { font-size: 0.78rem; color: var(--muted); margin: 8px 0 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .rel .rprs { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
 .rel .rprs li { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .rel .rprs .linkish { flex: none; white-space: nowrap; font-family: var(--mono); font-size: 0.78rem; }
@@ -241,14 +253,18 @@ button.kpi:hover { border-color: var(--accent); }
   <header>
     <h1>Issue Miner Town</h1>
     <span class="badge" id="mode">Connecting…</span>
+    <nav class="tabs" role="tablist" aria-label="View">
+      <button type="button" role="tab" id="tab-monitor" aria-selected="true" aria-controls="view-monitor">Monitor</button>
+      <button type="button" role="tab" id="tab-stats" aria-selected="false" aria-controls="view-stats" tabindex="-1">Stats</button>
+    </nav>
     <p>Each issue is a parcel; agents carry it to the room for its stage and work on it there. A <b class="warn">!</b> means it waits for you.</p>
   </header>
-  <section class="kpis" id="kpis" aria-label="Summary">
+  <div id="view-monitor" role="tabpanel" aria-labelledby="tab-monitor" class="view">
+  <section class="kpis" id="kpis" aria-label="Live">
     <button type="button" class="kpi" id="k-need" data-scroll="needs"><span class="k-label">Needs you</span><span class="k-val">–</span><span class="k-sub"></span></button>
     <div class="kpi" id="k-work"><span class="k-label">Working</span><span class="k-val">–</span><span class="k-sub"></span></div>
+    <button type="button" class="kpi" id="k-rel" data-scroll="releases"><span class="k-label">Releases</span><span class="k-val">–</span><span class="k-sub"></span></button>
     <div class="kpi" id="k-flight"><span class="k-label">In flight</span><span class="k-val">–</span><span class="k-sub"></span></div>
-    <div class="kpi" id="k-ship"><span class="k-label">Merged today</span><span class="k-val">–</span><span class="k-sub"></span></div>
-    <div class="kpi" id="k-cost"><span class="k-label">Spent today</span><span class="k-val">–</span><span class="k-sub"></span></div>
     <div class="kpi usage" id="k-usage"><span class="k-label">Plan usage</span>
       <div class="ubar" id="u5"><span class="u-name">5h</span><span class="u-track"><span class="u-fill"></span><span class="u-limit"></span></span><span class="u-txt">–</span></div>
       <div class="ubar" id="u7"><span class="u-name">7d</span><span class="u-track"><span class="u-fill"></span><span class="u-limit"></span></span><span class="u-txt">–</span></div>
@@ -293,9 +309,6 @@ button.kpi:hover { border-color: var(--accent); }
       </div>
       <div class="col">
       <section class="card"><h2>Just happened</h2><ol id="ticker"></ol></section>
-      <section class="card"><div class="cardhead"><h2>By stage</h2><div class="seg" role="group" aria-label="Period"><button type="button" data-period="today" aria-pressed="true">Today</button><button type="button" data-period="week" aria-pressed="false">7 days</button></div></div>
-          <table class="stages" id="stages"><thead><tr><th>Stage</th><th>Sessions</th><th>Spend</th><th>Median time</th></tr></thead><tbody></tbody></table>
-          <p class="how" id="stagenote"></p></section>
       <section class="card"><h2>Agents</h2><ul id="legend"></ul>
           <details class="help"><summary>How to read the town</summary><p>Issues are parcels: agents carry them from room to room and work on them at the desks. Hover any parcel, agent or room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></details></section>
       </div>
@@ -325,6 +338,18 @@ button.kpi:hover { border-color: var(--accent); }
       <section class="card" id="issuescard"><h2>Issues<span class="count" id="issuecount"></span></h2><ul id="issues"></ul></section>
     </aside>
   </main>
+  </div>
+  <div id="view-stats" role="tabpanel" aria-labelledby="tab-stats" class="view" hidden>
+  <section class="kpis" aria-label="Today">
+    <div class="kpi" id="k-ship"><span class="k-label">Merged today</span><span class="k-val">–</span><span class="k-sub"></span></div>
+    <div class="kpi" id="k-cost"><span class="k-label">Spent today</span><span class="k-val">–</span><span class="k-sub"></span></div>
+  </section>
+  <div class="stats">
+    <section class="card" id="bystage"><div class="cardhead"><h2>By stage</h2><div class="seg" role="group" aria-label="Period"><button type="button" data-period="today" aria-pressed="true">Today</button><button type="button" data-period="week" aria-pressed="false">7 days</button></div></div>
+          <table class="stages" id="stages"><thead><tr><th>Stage</th><th>Sessions</th><th>Spend</th><th>Median time</th></tr></thead><tbody></tbody></table>
+          <p class="how" id="stagenote"></p></section>
+  </div>
+  </div>
 </div>
 <script src="app.js"></script>
 </body>
