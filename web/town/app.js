@@ -81,7 +81,7 @@
   const meetAgent = (a) => { if (a && !AGENTS[a]) AGENTS[a] = agentInfo(a); };
 
   // ---- replay state ------------------------------------------------------------------------
-  const fresh = () => ({ state: null, attn: null, paused: false, session: null, verdict: null, seen: false, since: null });
+  const fresh = () => ({ state: null, attn: null, paused: false, session: null, verdict: null, seen: false, since: null, lastAgent: null });
   const blank = () => Object.fromEntries(IDS.map((id) => [id, fresh()]));
   let snap = blank(), ptr = 0, curT = T0;
   const says = [];      // speech bubbles { key, text, age, tone }
@@ -98,7 +98,7 @@
       if (live && e.to === 'released') burst(20.8, 12.8, 70, 40);
       if (live && e.to === 'merged') floaters.push({ id: e.id, text: 'merged', age: 0 });
     } else if (e.k === 'launch') {
-      s.session = { agent: e.agent, stage: e.stage, key: `${e.id}#${e.ms}`, at: e.ms };
+      s.session = { agent: e.agent, stage: e.stage, key: `${e.id}#${e.ms}`, at: e.ms }; s.lastAgent = e.agent;
       if (live) say(s.session.key, STAGE_VERB[e.stage] ?? e.stage, 'agent');
     } else if (e.k === 'attn') {
       s.attn = e.note; s.session = null;
@@ -106,7 +106,7 @@
     } else if (e.k === 'handoff') {
       if (e.agent === 'person') s.session = null;
       else {
-        s.session = { agent: e.agent, stage: s.session?.stage ?? s.state, key: `${e.id}#${e.ms}`, at: e.ms };
+        s.session = { agent: e.agent, stage: s.session?.stage ?? s.state, key: `${e.id}#${e.ms}`, at: e.ms }; s.lastAgent = e.agent;
         if (live) say(s.session.key, 'my turn', 'agent');
       }
     } else if (e.k === 'pause') s.paused = true;
@@ -146,11 +146,21 @@
       const r = roomFor(s);
       (byRoom[r ? r.key : 'hall'] ??= []).push(id);
     }
+    // Parcels keep their desk while they stay in a room: only newcomers take the free slots.
     for (const [k, ids] of Object.entries(byRoom)) {
-      ids.forEach((id, i) => { out[id] = k === 'hall' ? { x: 1 + i * 1.2, y: HALL_Y, room: null } : { ...slotIn(ROOM[k], i), room: ROOM[k] }; });
+      const taken = new Set(), slot = {};
+      for (const id of ids) { const was = lastSlot.get(id); if (was?.room === k && !taken.has(was.i)) { slot[id] = was.i; taken.add(was.i); } }
+      let free = 0;
+      for (const id of ids) {
+        if (slot[id] == null) { while (taken.has(free)) free++; slot[id] = free; taken.add(free); }
+        lastSlot.set(id, { room: k, i: slot[id] });
+        const i = slot[id];
+        out[id] = k === 'hall' ? { x: 1 + i * 1.2, y: HALL_Y, room: null } : { ...slotIn(ROOM[k], i), room: ROOM[k] };
+      }
     }
     return out;
   }
+  const lastSlot = new Map();
   function route(from, goal) {
     const fr = roomAt(from), tr = goal.room;
     if (fr && fr === tr) return [goal];
@@ -188,8 +198,8 @@
         const d = tg[id].desk;
         const seat = d ? { x: d.x + 1.5, y: d.y + 0.95, room: tg[id].room, seat: true } : { x: tg[id].x + 0.8, y: tg[id].y - 0.2, room: tg[id].room };
         if (!ag) {
-          const lounge = doorIn(ROOM.lounge);
-          ag = { kind: 'agent', id, agent: s.session.agent, at: s.session.at, x: lounge.x, y: lounge.y, path: [], phase: Math.random() * 6 };
+          const lounge = doorIn(ROOM.lounge), carry = sp.path.length > 0 && !carrier(id);
+          ag = { kind: 'agent', id, agent: s.session.agent, at: s.session.at, x: carry ? sp.x : lounge.x, y: carry ? sp.y : lounge.y, path: [], phase: Math.random() * 6, carrying: carry ? id : null };
           sprites.set(key, ag);
         }
         setGoal(ag, seat);
@@ -201,11 +211,32 @@
       if (teleport || reduced) { sprites.delete(key); continue; }
       const home = { x: ROOM.lounge.x + 1.6, y: ROOM.lounge.y + 3.6, room: ROOM.lounge };
       sp.goal = home; sp.path = route(sp, home);
+      // Its issue moves on to another room: the agent takes the card there before going back.
+      const card = sprites.get(sp.id);
+      if (card?.path.length && !card.goal?.exit && !carrier(sp.id)) { sp.carrying = sp.id; sp.path = []; }
     }
     teleport = false;
   }
+  // The agent sprite carrying an issue's card, if any.
+  const carrier = (id) => [...sprites.values()].find((a) => a.kind === 'agent' && a.carrying === id) ?? null;
+  // Nobody of its own carries a moving card: the agent that last worked it does (drawn with the card),
+  // and walks back to the lounge once the card is down.
+  const courierOf = (id) => snap[id]?.session?.agent ?? snap[id]?.lastAgent ?? 'claude';
+  function homeFrom(sp) {
+    if (reduced) return;
+    const home = { x: ROOM.lounge.x + 1.6, y: ROOM.lounge.y + 3.6, room: ROOM.lounge };
+    const ag = { kind: 'agent', id: sp.id, agent: courierOf(sp.id), x: sp.x, y: sp.y, path: [], phase: sp.phase, leaving: true, face: sp.face };
+    ag.goal = home; ag.path = route(ag, home);
+    sprites.set(`ret:${sp.id}:${performance.now()}`, ag);
+  }
   function tick(dt) {
     for (const [key, sp] of sprites) {
+      if (sp.carrying) { // walk with the card until it is down, then on to its own goal
+        const card = sprites.get(sp.carrying);
+        if (card?.path.length) { sp.x = card.x; sp.y = card.y; sp.face = card.face; sp.moving = true; sp.phase += dt * 11; continue; }
+        sp.carrying = null; if (sp.goal) sp.path = route(sp, sp.goal);
+      }
+      const wasMoving = sp.moving;
       sp.moving = false;
       let budget = 3.3 * dt;
       while (budget > 0 && sp.path.length) {
@@ -216,7 +247,8 @@
         sp.moving = true;
       }
       sp.phase += dt * (sp.moving ? 11 : 2);
-      if (sp.leaving && !sp.path.length) sprites.delete(key);
+      if (sp.kind === 'issue' && wasMoving && !sp.moving && !sp.goal?.exit && !teleport && !carrier(sp.id)) homeFrom(sp);
+      if (sp.leaving && !sp.path.length && !sp.carrying) sprites.delete(key);
       if (sp.kind === 'issue' && sp.goal?.exit && !sp.path.length) sp.gone = true;
     }
     for (const a of [floaters, says]) { for (const f of a) f.age += dt; while (a.length && a[0].age > 3) a.shift(); }
@@ -342,7 +374,7 @@
       if (top(r)) windowsW(r, r.x === 0 ? [1, 3.6] : []);
     }
     windowsN(ROOM.triage, [3.6]); windowsN(ROOM.dev, [7.6, 10.4]); windowsN(ROOM.review, [16.6]); windowsN(ROOM.lounge, [20.3]);
-    windowsN(ROOM.you, [3.9]); windowsN(ROOM.launch, [16.6, 20.2]);
+    windowsN(ROOM.you, [3.9]); windowsN(ROOM.launch, [20.2]);
     windowsW(ROOM.you, [10.2, 12.8]);
     wallDecor();
   }
@@ -373,6 +405,7 @@
     wallN(0.6, 2.0, 9.02, 13, 26, shade(C['--desk'], -0.3)); wallN(0.68, 1.92, 9.03, 14, 25, C['--glass']);
     wallN(0.68, 1.92, 9.035, 14, 18, C['--leaf']);
     usageBoard();
+    releaseBoard();
     // Hallway sign at the entrance
     const [ex, ey] = P(-0.6, 6.4, 30); font(9, 'pixel'); const tw = ctx.measureText('ENTRANCE').width;
     ctx.fillStyle = C['--warn']; roundRect(ex - tw / 2 - 4 * K, ey - 10 * K, tw + 8 * K, 13 * K, 2 * K); ctx.fill();
@@ -421,6 +454,29 @@
       bar('7d', u?.sevenDay, SUMMARY.limits.sevenDay, z0 + 26);
       wallText(mid, y - 0.01, z0 + 15, u?.sevenDay?.resetsAt ? `resets in ${untilShort(u.sevenDay.resetsAt - t)}` : '', 8, '#9fb8ad', 'mono');
     }
+  }
+  // The release pad's board: each live release, its stages as lights, how many PRs ride along.
+  function releaseBoard() {
+    const x0 = 16.2, x1 = 18.25, y = 9.02, z0 = 5, z1 = 31, mid = (x0 + x1) / 2;
+    wallN(x0, x1, y, z0, z1, '#1b1f1d');
+    wallN(x0 + 0.06, x1 - 0.06, y + 0.005, z0 + 1, z1 - 1, '#0e1915');
+    wallText(mid, y + 0.01, z1 - 4, 'RELEASES', 8, '#cfe3d9', 'pixel', '700');
+    const list = RELEASES ?? [];
+    if (!list.length) { wallText(mid, y + 0.01, (z0 + z1) / 2 - 2, RELEASES ? 'all quiet' : '…', 7, '#9fb8ad', 'mono'); return; }
+    const LIGHT = { done: '#46d17f', deploying: '#ffb347', watching: '#ffb347', waiting: '#7aa0ff', failed: '#ff5d5d', todo: '#2a3631' };
+    const blink = reduced ? 1 : 0.55 + 0.45 * Math.sin(now() * 4);
+    list.slice(0, 3).forEach((g, i) => {
+      const z = z1 - 11 - i * 7;
+      const name = `${(g.repo.split('/')[1] ?? g.repo).slice(0, 8)} ${g.tag ?? 'next'}`;
+      wallText(x0 + 0.78, y + 0.01, z, name, 6, '#e8efe9', 'mono');
+      g.stages.forEach((s, j) => {
+        const lx = x1 - 0.55 + j * 0.2;
+        ctx.globalAlpha = s.status === 'deploying' || s.status === 'watching' ? blink : 1;
+        wallN(lx, lx + 0.13, y + 0.012, z - 1.6, z + 1.6, LIGHT[s.status] ?? LIGHT.todo);
+        ctx.globalAlpha = 1;
+      });
+    });
+    if (list.length > 3) wallText(mid, y + 0.01, z0 + 2.5, `+${list.length - 3} more`, 6, '#9fb8ad', 'mono');
   }
   function drawSigns() {
     for (const r of ROOMS) {
@@ -619,22 +675,21 @@
     const spots = [{ x: 19.75, y: 1.55, sit: true }, { x: 19.75, y: 2.35, sit: true }, { x: 19.75, y: 3.1, sit: true }, { x: 21.0, y: 4.2 }, { x: 20.5, y: 4.9 }, { x: 21.5, y: 3.3 }];
     return idleAgents().map((a, i) => ({ kind: 'agent', idle: true, agent: a, x: spots[i].x, y: spots[i].y, sit: spots[i].sit, phase: i * 1.7, face: spots[i].sit ? 1 : -1 }));
   }
-  function person(sp, selected) {
+  // An agent. `card` (an issue sprite) is a card it carries in both hands.
+  function person(sp, card = null) {
     const [x, y] = P(sp.x, sp.y);
-    const k = K, issue = sp.kind === 'issue';
-    const st = issue ? snap[sp.id] : null;
-    const seated = !issue && !sp.moving && (sp.goal?.seat || sp.sit) && !sp.leaving;
+    const k = K;
+    const seated = !sp.moving && (sp.goal?.seat || sp.sit) && !sp.leaving && !sp.carrying && !card;
     const bob = sp.moving ? Math.abs(Math.sin(sp.phase)) * 1.8 * k
       : sp.fun === 'pong' ? Math.abs(Math.sin(now() * 4 + sp.phase)) * 2.6 * k
       : sp.fun === 'arcade' ? Math.abs(Math.sin(now() * 9)) * 0.8 * k : 0;
-    const shirt = issue ? C[`--i${colorIndex[sp.id] + 1}`] : C[agentInfo(sp.agent).tok];
-    const pants = issue ? shade(C['--fg'], 0.25) : shade(shirt, -0.6);
-    const skin = (issue ? colorIndex[sp.id] : sp.agent.length) % 2 ? C['--skin'] : C['--skin-2'];
+    const shirt = C[agentInfo(sp.agent).tok];
+    const pants = shade(shirt, -0.6);
+    const skin = sp.agent.length % 2 ? C['--skin'] : C['--skin-2'];
     const f = sp.face ?? 1;
     const lift = seated ? 6 * k : 0;
-    ctx.globalAlpha = sp.leaving ? 0.7 : sp.idle ? 0.92 : 1;
+    ctx.globalAlpha = sp.leaving && !sp.carrying && !card ? 0.7 : sp.idle ? 0.92 : 1;
     ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.beginPath(); ctx.ellipse(x, y, 8 * k, 3.6 * k, 0, 0, Math.PI * 2); ctx.fill();
-    if (selected) { ctx.strokeStyle = C['--sel']; ctx.lineWidth = 2 * k; ctx.beginPath(); ctx.ellipse(x, y, 13 * k, 6 * k, 0, 0, Math.PI * 2); ctx.stroke(); }
     const by = y - bob - lift;
     // legs
     ctx.fillStyle = pants;
@@ -645,29 +700,29 @@
       ctx.fillRect(x + 0.6 * k, by - 8 * k - leg, 3 * k, 8 * k + leg);
       ctx.fillStyle = shade(pants, -0.4); ctx.fillRect(x - 4 * k, by - 1 * k + Math.max(0, leg), 3.6 * k, 1.6 * k); ctx.fillRect(x + 0.4 * k, by - 1 * k + Math.max(0, -leg), 3.6 * k, 1.6 * k);
     }
-    // arms (behind the body on the far side)
-    const swing = sp.moving ? Math.sin(sp.phase) * 3 * k : 0;
+    // arms (behind the body on the far side); both forward when carrying
+    const holding = Boolean(card);
+    const swing = sp.moving && !holding ? Math.sin(sp.phase) * 3 * k : 0;
     const typing = seated && !sp.idle ? Math.sin(sp.phase * 9) * 0.9 * k : 0;
     ctx.fillStyle = shade(shirt, -0.2);
-    ctx.fillRect(x - 7.5 * k, by - 18 * k - swing + typing, 2.6 * k, 8.5 * k);
+    ctx.fillRect(x - 7.5 * k, by - 18 * k - swing + typing, 2.6 * k, holding ? 6 * k : 8.5 * k);
     // body
     ctx.fillStyle = shirt; roundRect(x - 5.5 * k, by - 19.5 * k, 11 * k, 12.5 * k, 3 * k); ctx.fill();
-    if (!issue) { ctx.fillStyle = C['--paper']; ctx.fillRect(x + (f > 0 ? 1 : -3.5) * k, by - 15 * k, 2.6 * k, 3.2 * k); ctx.fillStyle = shade(shirt, -0.45); ctx.fillRect(x - 0.4 * k, by - 19.5 * k, 0.8 * k, 4.5 * k); }
-    ctx.fillStyle = shade(shirt, -0.08); ctx.fillRect(x + 4.9 * k, by - 18 * k + swing + typing, 2.6 * k, 8.5 * k);
-    ctx.fillStyle = skin; ctx.fillRect(x + 4.9 * k, by - 10 * k + swing + typing, 2.6 * k, 2.2 * k);
-    // folder carried by an issue
-    if (issue) { ctx.fillStyle = shade(shirt, -0.35); ctx.fillRect(x + 6.5 * k, by - 15 * k + swing, 4.5 * k, 6 * k); ctx.fillStyle = C['--paper']; ctx.fillRect(x + 7.2 * k, by - 14 * k + swing, 3 * k, 1 * k); }
+    ctx.fillStyle = C['--paper']; ctx.fillRect(x + (f > 0 ? 1 : -3.5) * k, by - 15 * k, 2.6 * k, 3.2 * k); ctx.fillStyle = shade(shirt, -0.45); ctx.fillRect(x - 0.4 * k, by - 19.5 * k, 0.8 * k, 4.5 * k);
     // head
     ctx.fillStyle = skin; ctx.beginPath(); ctx.arc(x, by - 24 * k, 4.9 * k, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = C['--fg']; ctx.fillRect(x + f * 2 * k - 0.6 * k, by - 25 * k, 1.2 * k, 1.4 * k);
-    if (issue) {
-      ctx.fillStyle = C[`--h${hairIndex[sp.id] + 1}`];
-      ctx.beginPath(); ctx.arc(x, by - 25.4 * k, 5.1 * k, Math.PI * 1.02, Math.PI * 1.98); ctx.fill();
-      ctx.fillRect(x - f * 5 * k - (f > 0 ? 0 : 0), by - 26 * k, 2 * k, 4 * k);
+    ctx.fillStyle = shade(shirt, -0.25);
+    ctx.beginPath(); ctx.arc(x, by - 25.2 * k, 5.2 * k, Math.PI, 0); ctx.fill();
+    ctx.fillRect(x + f * 2.5 * k - 3 * k, by - 25.8 * k, 6 * k, 1.8 * k);
+    if (holding) {
+      // the card in front of the chest, hands on its sides
+      ctx.globalAlpha = 1;
+      parcel(card, x, by - 9 * k, 1);
+      ctx.fillStyle = skin; ctx.fillRect(x - 8.8 * k, by - 14 * k, 2.4 * k, 2.4 * k); ctx.fillRect(x + 6.4 * k, by - 14 * k, 2.4 * k, 2.4 * k);
     } else {
-      ctx.fillStyle = shade(shirt, -0.25);
-      ctx.beginPath(); ctx.arc(x, by - 25.2 * k, 5.2 * k, Math.PI, 0); ctx.fill();
-      ctx.fillRect(x + f * 2.5 * k - 3 * k, by - 25.8 * k, 6 * k, 1.8 * k);
+      ctx.fillStyle = shade(shirt, -0.08); ctx.fillRect(x + 4.9 * k, by - 18 * k + swing + typing, 2.6 * k, 8.5 * k);
+      ctx.fillStyle = skin; ctx.fillRect(x + 4.9 * k, by - 10 * k + swing + typing, 2.6 * k, 2.2 * k);
     }
     if (seated && !sp.idle) { ctx.fillStyle = shade(C['--wall'], -0.55); ctx.fillRect(x - 9 * k, by - 11 * k, 9 * k, 1.6 * k); }
     if (sp.fun === 'pong') { ctx.fillStyle = '#d8423a'; ctx.beginPath(); ctx.arc(x + f * 8 * k, by - 15 * k + Math.sin(now() * 8 + sp.phase) * 2 * k, 2.4 * k, 0, Math.PI * 2); ctx.fill(); }
@@ -677,16 +732,43 @@
       ctx.fillText(sp.phase % 2 > 1 ? 'z' : '♪', x + 6 * k + ph * 4 * k, by - 32 * k - ph * 10 * k); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
     }
     ctx.globalAlpha = 1;
-    if (issue) {
-      const label = sp.id;
-      font(11, 'mono', '600'); const tw = ctx.measureText(label).width;
-      const ty = by - 36 * k;
-      ctx.fillStyle = selected ? C['--sel'] : C['--tag']; roundRect(x - tw / 2 - 4 * KT, ty - 11 * KT, tw + 8 * KT, 15 * KT, 3 * KT); ctx.fill();
-      ctx.fillStyle = selected ? C['--bg'] : C['--tag-fg']; ctx.textAlign = 'center'; ctx.fillText(label, x, ty + 1 * KT); ctx.textAlign = 'left';
-      if (st?.attn) bubble(x + tw / 2 + 8 * k, ty - 8 * k, '!', C['--warn']);
-      else if (st?.paused) bubble(x + tw / 2 + 8 * k, ty - 8 * k, 'z', C['--muted']);
-    }
     sp.screen = [x, by - 20 * k];
+    if (card) { card.screen = [x, by - 10 * k]; cardTag(card, x, by - 36 * k); }
+  }
+  // An issue as a parcel: a box in its color with a paper label, (cx, cy) = the middle of its bottom.
+  function parcel(sp, cx, cy, scale = 1) {
+    const k = K * scale, w = 8.5 * k, d = 4.25 * k, h = 9.5 * k;
+    const c = C[`--i${(colorIndex[sp.id] ?? 0) + 1}`];
+    const top = [[cx, cy - h - d], [cx + w, cy - h], [cx, cy - h + d], [cx - w, cy - h]];
+    ctx.beginPath(); ctx.moveTo(cx - w, cy - h); ctx.lineTo(cx, cy - h + d); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - w, cy); ctx.closePath(); ctx.fillStyle = shade(c, -0.12); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(cx + w, cy - h); ctx.lineTo(cx, cy - h + d); ctx.lineTo(cx, cy + d); ctx.lineTo(cx + w, cy); ctx.closePath(); ctx.fillStyle = shade(c, -0.28); ctx.fill();
+    ctx.beginPath(); top.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py))); ctx.closePath(); ctx.fillStyle = shade(c, 0.12); ctx.fill();
+    // tape across the top, a label on the front
+    ctx.strokeStyle = shade(c, -0.4); ctx.lineWidth = 1.1 * k; ctx.beginPath(); ctx.moveTo(cx - w / 2, cy - h - d / 2); ctx.lineTo(cx + w / 2, cy - h + d / 2); ctx.stroke();
+    ctx.fillStyle = C['--paper']; ctx.beginPath(); ctx.moveTo(cx - w * 0.8, cy - h * 0.7); ctx.lineTo(cx - w * 0.25, cy - h * 0.7 + d * 0.55); ctx.lineTo(cx - w * 0.25, cy - h * 0.3 + d * 0.55); ctx.lineTo(cx - w * 0.8, cy - h * 0.3); ctx.closePath(); ctx.fill();
+  }
+  function cardTag(sp, x, ty) {
+    const st = snap[sp.id], sel = sp.id === selected;
+    font(10, 'mono', '600'); const tw = ctx.measureText(sp.id).width;
+    ctx.fillStyle = sel ? C['--sel'] : C['--tag']; roundRect(x - tw / 2 - 4 * KT, ty - 10 * KT, tw + 8 * KT, 14 * KT, 3 * KT); ctx.fill();
+    ctx.fillStyle = sel ? C['--bg'] : C['--tag-fg']; ctx.textAlign = 'center'; ctx.fillText(sp.id, x, ty + 0.5 * KT); ctx.textAlign = 'left';
+    if (st?.attn) bubble(x + tw / 2 + 8 * K, ty - 7 * K, '!', C['--warn']);
+    else if (st?.paused) bubble(x + tw / 2 + 8 * K, ty - 7 * K, 'z', C['--muted']);
+  }
+  // A card at rest: on its desk while it has one, else on the floor of its room.
+  function restingCard(sp) {
+    const d = sp.goal?.desk, onDesk = d && !sp.path.length;
+    const [x, y] = onDesk ? P(d.x + 0.25, d.y + 0.5, 13) : P(sp.x, sp.y);
+    const sel = sp.id === selected;
+    if (!onDesk) { ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.beginPath(); ctx.ellipse(x, y, 8 * K, 3.4 * K, 0, 0, Math.PI * 2); ctx.fill(); }
+    if (sel) { ctx.strokeStyle = C['--sel']; ctx.lineWidth = 2 * K; ctx.beginPath(); ctx.ellipse(x, y, 12 * K, 5.5 * K, 0, 0, Math.PI * 2); ctx.stroke(); }
+    parcel(sp, x, y, onDesk ? 0.85 : 1);
+    sp.screen = [x, y - 6 * K];
+    cardTag(sp, x, y - (onDesk ? 18 : 20) * K);
+  }
+  // A card on the move that no agent sprite of its own holds: the agent that last worked it carries it.
+  function courier(sp) {
+    person({ kind: 'agent', agent: courierOf(sp.id), x: sp.x, y: sp.y, moving: true, phase: sp.phase, face: sp.face }, sp);
   }
   function bubble(x, y, text, color) {
     const pulse = reduced ? 0 : Math.sin(performance.now() / 220) * 1.2 * K;
@@ -738,7 +820,16 @@
     for (let y = 1.4; y < H; y += 3.4) if (y < 5.6 || y > 9.4) tree(-1.7, y);
     drawWalls();
     const items = scenery();
-    for (const sp of [...sprites.values(), ...loungeCrowd()]) if (!sp.gone) items.push({ depth: sp.x + sp.y + 0.02, draw: () => person(sp, sp.kind === 'issue' && sp.id === selected) });
+    const held = new Map();
+    for (const sp of sprites.values()) if (sp.kind === 'agent' && sp.carrying) { const c = sprites.get(sp.carrying); if (c?.path.length) held.set(sp.carrying, sp); }
+    for (const sp of [...sprites.values(), ...loungeCrowd()]) {
+      if (sp.gone) continue;
+      if (sp.kind === 'agent') { items.push({ depth: sp.x + sp.y + 0.02, draw: () => person(sp, sp.carrying && held.get(sp.carrying) === sp ? sprites.get(sp.carrying) : null) }); continue; }
+      if (held.has(sp.id)) continue; // drawn in its agent's hands
+      const d = sp.goal?.desk;
+      if (sp.path.length) items.push({ depth: sp.x + sp.y + 0.02, draw: () => courier(sp) });
+      else items.push({ depth: d ? d.x + d.y + 1.01 : sp.x + sp.y + 0.02, draw: () => restingCard(sp) });
+    }
     items.sort((a, b) => a.depth - b.depth).forEach((i) => i.draw());
     drawSigns();
     speech();
@@ -833,7 +924,7 @@
     you: 'Issues waiting for you: a plan to approve, a question, a failure.',
     qa: 'The QA agent tests the change end to end.',
     mail: 'The PR is open and waits for review and merge.',
-    launch: 'Merged work waits here for its deploys and release (release-waiting), and is watched after it (release-monitoring).',
+    launch: 'Merged work waits here for its deploys and release (release-waiting), and is watched after it (release-monitoring). The board lists each live release, its stages, and every PR in it.',
   };
   const inRoom = (r) => IDS.filter((id) => snap[id]?.seen && !sprites.get(id)?.gone && roomFor(snap[id]) === r);
   function tipText(sp) {
@@ -847,7 +938,7 @@
       return `<b>${sp.id}</b>${TITLES[sp.id] ? `<br>${esc(TITLES[sp.id].slice(0, 70))}` : ''}<br>${esc(s.state ?? 'arriving')}${releaseLine(details.get(sp.id)) ? ` · ${releaseLine(details.get(sp.id))}` : ''}${s.session ? ` · with ${agentInfo(s.session.agent).label}` : ''}${s.attn ? `<br><span class="warn">${needsYou(s) ? 'needs you' : 'note'}: ${esc(s.attn)}</span>` : ''}<br><span class="muted">click for details and actions</span>`;
     }
     const mins = sp.at ? Math.round((curT - sp.at) / 60000) : 0;
-    return `<b>${esc(agentInfo(sp.agent).long)}</b><br>${sp.leaving ? 'heading back to the lounge' : `on ${sp.id} for ${mins} min`}<br><span class="muted">click to jump to its issue</span>`;
+    return `<b>${esc(agentInfo(sp.agent).long)}</b><br>${sp.carrying ? `carrying ${sp.carrying} to ${roomFor(snap[sp.carrying])?.name ?? 'the hall'}` : sp.leaving ? 'heading back to the lounge' : `on ${sp.id} for ${mins} min`}<br><span class="muted">click to jump to its issue</span>`;
   }
 
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1107,7 +1198,8 @@
       const ids = inRoom(w.room);
       html = `<h3><span class="cap" style="background:var(--r-${w.room.key})"></span>${esc(w.room.name)}</h3>
         <p class="muted">${ROOM_ABOUT[w.room.key]}</p>
-        ${w.room.key === 'lounge' ? `<p>${idleAgents().map((a) => esc(agentInfo(a).label)).join(', ') || 'Nobody free right now.'}</p>`
+        ${w.room.key === 'launch' && RELEASES?.length ? `<ul class="rellist">${RELEASES.slice(0, 4).map((g) => releaseHtml(g, 4)).join('')}</ul>${RELEASES.length > 4 ? `<p class="muted">${RELEASES.length - 4} more in the Releases panel.</p>` : ''}`
+          : w.room.key === 'lounge' ? `<p>${idleAgents().map((a) => esc(agentInfo(a).label)).join(', ') || 'Nobody free right now.'}</p>`
           : ids.length ? `<ul class="roomlist">${ids.map((id) => `<li><button type="button" class="linkish" data-jump="${esc(id)}">${esc(id)}</button> ${stateChip(snap[id])} <span class="muted">${esc((TITLES[id] ?? '').slice(0, 48))}</span></li>`).join('')}</ul>` : '<p class="muted">Empty right now.</p>'}`;
     }
     pop.innerHTML = `<button type="button" class="x" data-close aria-label="Close">×</button>${html}`;
@@ -1175,6 +1267,33 @@
   $('k-need').addEventListener('click', () => $('needs').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }));
   loadSummary();
   setInterval(loadSummary, 30_000);
+
+  // ---- releases: what ships with each live release --------------------------------------------
+  let RELEASES = null;
+  async function loadReleases() {
+    try { const r = await fetch('api/releases', { cache: 'no-store' }); if (r.ok) RELEASES = (await r.json()).releases ?? []; } catch { /* keep the last list */ }
+    renderReleases();
+    if (popFor?.kind === 'room' && popFor.room.key === 'launch') refreshPop();
+  }
+  const STAGE_MARK = { done: '✓', deploying: '…', watching: '👁', waiting: '⏳', failed: '✗', todo: '' };
+  const relStatus = { failed: 'failed', deploying: 'deploying', watching: 'watching', waiting: 'waiting for the release', todo: 'queued', shipped: 'shipped' };
+  function releaseHtml(g, open = 6) {
+    const pr = (p) => `<li class="${p.issue ? 'ours' : ''}"><a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>${p.issue ? `<button type="button" class="linkish" data-jump="${esc(p.issue)}">${esc(p.issue)}</button>` : ''}<span class="pt" title="${esc(p.title)}">${esc(p.issue ? (TITLES[p.issue] ?? p.title) : p.title)}</span></li>`;
+    const prs = [...g.prs].sort((a, b) => Boolean(b.issue) - Boolean(a.issue));
+    const head = prs.slice(0, open), rest = prs.slice(open);
+    return `<li class="rel"><div class="rhead">${g.url ? `<a class="rtag" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.tag ?? g.title)}</a>` : `<span class="rtag">${esc(g.title)}</span>`}
+        <span class="rrepo">${esc(g.repo)}${g.kind === 'next' ? ' · not cut yet' : ''}</span>
+        <span class="chip" style="--chip:var(--r-launch)">${esc(relStatus[g.status] ?? g.status)}</span></div>
+      <div class="rstages">${g.stages.map((s, i) => `${i ? '<span aria-hidden="true">→</span>' : ''}<span class="rstage ${s.status}" title="${esc(s.name)}: ${esc(s.status)}">${esc(s.name)} ${STAGE_MARK[s.status] ?? ''}</span>`).join('')}</div>
+      <ul class="rprs">${head.map(pr).join('')}</ul>
+      ${rest.length ? `<details><summary>${rest.length} more PR${rest.length === 1 ? '' : 's'}</summary><ul class="rprs">${rest.map(pr).join('')}</ul></details>` : ''}</li>`;
+  }
+  function renderReleases() {
+    const el = $('rellist'); if (!el) return;
+    el.innerHTML = RELEASES == null ? '<li class="empty">Loading…</li>' : RELEASES.length ? RELEASES.map((g) => releaseHtml(g)).join('') : '<li class="empty">No release in flight.</li>';
+  }
+  loadReleases();
+  setInterval(loadReleases, 60_000);
   setInterval(renderSummary, 1000); // countdowns
   let summarySoon = null;
   const refreshSummarySoon = () => { clearTimeout(summarySoon); summarySoon = setTimeout(loadSummary, 2000); };

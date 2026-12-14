@@ -187,6 +187,26 @@ button.kpi:hover { border-color: var(--accent); }
 #needlist .nnote { grid-column: 1; color: var(--warn); overflow-wrap: anywhere; }
 #needlist .ntitle { grid-column: 1; color: var(--muted); font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #needlist .act { grid-column: 2; grid-row: 1 / span 3; }
+.rellist, #rellist { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.rel { border-top: 1px dashed var(--line); padding-top: 8px; font-size: 0.84rem; }
+.rel:first-child { border-top: 0; padding-top: 0; }
+.rel .rhead { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.rel .rtag { font: 600 0.86rem var(--mono); }
+.rel .rrepo { color: var(--muted); font-size: 0.78rem; }
+.rel .rstages { display: flex; gap: 4px; align-items: center; margin: 5px 0; flex-wrap: wrap; font: 500 0.72rem var(--mono); }
+.rel .rstage { padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+.rel .rstage.done { background: var(--ok); color: var(--bg); border-color: transparent; }
+.rel .rstage.deploying, .rel .rstage.watching { background: var(--warn); color: var(--bg); border-color: transparent; }
+.rel .rstage.waiting { border-style: dashed; color: var(--fg); }
+.rel .rstage.failed { background: var(--bad); color: var(--bg); border-color: transparent; }
+.rel .rprs { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
+.rel .rprs li { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.rel .rprs .linkish { flex: none; white-space: nowrap; font-family: var(--mono); font-size: 0.78rem; }
+.rel .rprs a { flex: none; font-family: var(--mono); font-size: 0.78rem; }
+.rel .rprs .pt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 0.8rem; }
+.rel .rprs li.ours .pt { color: var(--fg); font-weight: 600; }
+.rel .rprs li.ours { background: color-mix(in srgb, var(--r-launch) 35%, transparent); border-radius: 4px; padding: 0 4px; }
+.rel details summary { cursor: pointer; color: var(--muted); font-size: 0.78rem; }
 </style>
 </head>
 <body>
@@ -194,7 +214,7 @@ button.kpi:hover { border-color: var(--accent); }
   <header>
     <h1>Issue Miner Town</h1>
     <span class="badge" id="mode">Connecting…</span>
-    <p>Each issue walks to the room for its stage; agents come from the lounge to work on it. A <b class="warn">!</b> means it waits for you.</p>
+    <p>Each issue is a parcel; agents carry it to the room for its stage and work on it there. A <b class="warn">!</b> means it waits for you.</p>
   </header>
   <section class="kpis" id="kpis" aria-label="Summary">
     <button type="button" class="kpi" id="k-need" data-scroll="needs"><span class="k-label">Needs you</span><span class="k-val">–</span><span class="k-sub"></span></button>
@@ -241,11 +261,13 @@ button.kpi:hover { border-color: var(--accent); }
           <table class="stages" id="stages"><thead><tr><th>Stage</th><th>Sessions</th><th>Spend</th><th>Median time</th></tr></thead><tbody></tbody></table>
           <p class="how" id="stagenote"></p></section>
         <section class="card"><h2>Agents</h2><ul id="legend"></ul>
-          <p class="how">Hover anyone or any room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></section>
+          <p class="how">Issues are parcels: agents carry them from room to room and work on them at the desks. Hover any parcel, agent or room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></section>
       </div>
     </section>
     <aside class="panel">
       <section class="card" id="needs"><h2>Needs you</h2><ul id="needlist"></ul></section>
+      <section class="card" id="releases"><h2>Releases</h2><ul id="rellist"><li class="empty">Loading…</li></ul>
+        <p class="how">What ships with each live release: every PR in it, issue-miner's own highlighted. Refreshed every minute.</p></section>
       <section class="card"><h2>Issues</h2><ul id="issues"></ul></section>
       <section class="card" id="detail" aria-live="polite"></section>
       <section class="card" id="steer" hidden>
