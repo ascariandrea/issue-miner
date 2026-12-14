@@ -131,6 +131,22 @@ test('actions: only from our page (token + origin + host), only listed commands,
     assert.equal((await (await post({ id: 'ENG-9', action: 'mark-released' })).json()).command, 'issue-miner advance ENG-9 released');
     ran.pop();
 
+    // Steering: the note is one argument after --then, whatever it says; states are checked.
+    ran.length = 0;
+    assert.equal((await post({ id: 'ENG-9', action: 'steer', text: '  ' })).status, 400);
+    assert.equal((await post({ id: 'ENG-9', action: 'steer', text: 'x', then: 'rm -rf' })).status, 400);
+    assert.equal((await post({ id: 'ENG-9', action: 'steer', text: 'x'.repeat(4001) })).status, 400);
+    assert.equal((await post({ id: 'ENG-9', action: 'move', state: 'nowhere' })).status, 400);
+    assert.deepEqual(ran, [], 'nothing ran for bad input');
+    await post({ id: 'ENG-9', action: 'steer', text: '--then closed; keep the old API', then: 'pr-fixing' });
+    assert.deepEqual(ran.pop(), ['steer', 'ENG-9', '--then', 'pr-fixing', '--then closed; keep the old API']);
+    await post({ id: 'ENG-9', action: 'steer', text: 'just a note' });
+    assert.deepEqual(ran.pop(), ['steer', 'ENG-9', '--then', 'save', 'just a note']);
+    await post({ id: 'ENG-9', action: 'move', state: 'coding' });
+    assert.deepEqual(ran.pop(), ['advance', 'ENG-9', 'coding']);
+    await post({ id: 'ENG-9', action: 'dismiss' });
+    assert.deepEqual(ran.pop(), ['dismiss', 'ENG-9']);
+
     const det = await (await fetch(`${base}/api/issue/ENG-9`)).json();
     assert.equal(det.title, 'Do the thing'); assert.equal(det.prUrl, 'https://example.test/pr/9'); assert.equal(det.paused, false);
     assert.equal((await fetch(`${base}/api/issue/ENG-404`)).status, 404);

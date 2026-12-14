@@ -123,6 +123,17 @@ time { font-family: var(--mono); color: var(--muted); font-variant-numeric: tabu
 .links a { color: var(--accent, #5b93f0); text-decoration: none; }
 .links a:hover { text-decoration: underline; }
 .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+#steer textarea { width: 100%; box-sizing: border-box; min-height: 84px; resize: vertical; font: 400 0.92rem/1.4 var(--body); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+#steer textarea:focus-visible, #steer select:focus-visible { outline: 2px solid var(--sel); outline-offset: 1px; }
+.steer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.steer-row label { font-size: 0.85rem; color: var(--muted); min-width: 52px; }
+.steer-row select { flex: 1 1 150px; min-width: 0; font: 500 0.88rem var(--body); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+#steer .hint { margin: 0 0 8px; font-size: 0.88rem; }
+#steer .hint.warn { color: var(--warn, #f0a443); }
+.notes { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.notes li { font-size: 0.85rem; border-left: 2px solid var(--line); padding: 2px 0 2px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notes time { color: var(--muted); margin-right: 6px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .act { font: inherit; font-size: 0.82rem; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
 .act:hover { border-color: var(--muted); }
 .act.primary { background: var(--accent, #5b93f0); border-color: transparent; color: #fff; }
@@ -171,6 +182,7 @@ button.kpi:hover { border-color: var(--accent); }
 .stages .barcell span { position: relative; z-index: 1; }
 #needlist li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 6px 0; border-top: 1px dashed var(--line); font-size: 0.84rem; }
 #needlist li:first-child { border-top: 0; }
+#needlist .nacts { display: flex; gap: 6px; }
 #needlist .nid { font: 600 0.84rem var(--mono); }
 #needlist .nnote { grid-column: 1; color: var(--warn); overflow-wrap: anywhere; }
 #needlist .ntitle { grid-column: 1; color: var(--muted); font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -236,6 +248,24 @@ button.kpi:hover { border-color: var(--accent); }
       <section class="card" id="needs"><h2>Needs you</h2><ul id="needlist"></ul></section>
       <section class="card"><h2>Issues</h2><ul id="issues"></ul></section>
       <section class="card" id="detail" aria-live="polite"></section>
+      <section class="card" id="steer" hidden>
+        <h2>Steer <span id="steer-id"></span></h2>
+        <p class="hint" id="steer-why"></p>
+        <label class="sr" for="steer-text">Note for the agents</label>
+        <textarea id="steer-text" rows="4" maxlength="4000" placeholder="Tell the agent what to do: feedback on the PR, the call on a finding, what to skip or try instead…"></textarea>
+        <div class="steer-row">
+          <label for="steer-then">Then</label>
+          <select id="steer-then"></select>
+          <button type="button" class="act primary" id="steer-send">Send</button>
+        </div>
+        <div class="steer-row">
+          <label for="move-to">Move to</label>
+          <select id="move-to"></select>
+          <button type="button" class="act" id="move-go" title="Moves the issue without a note (advance); an agent stage starts when a slot is free.">Move</button>
+          <button type="button" class="act" id="dismiss" title="You handled it: clears the needs-you line, nothing else changes.">Dismiss</button>
+        </div>
+        <ol class="notes" id="steer-notes"></ol>
+      </section>
       <section class="card"><h2>Just happened</h2><ol id="ticker"></ol></section>
     </aside>
   </main>
