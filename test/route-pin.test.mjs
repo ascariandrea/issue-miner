@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { rerouteFor } from '../lib/cli/flow.js';
@@ -18,13 +18,14 @@ function sandbox(lifecycle) {
   for (const d of ['alpha', 'beta']) mkdirSync(join(home, d));
   writeFileSync(join(home, 'config.json'), JSON.stringify({ workspaceRoot: home, teamKey: 'ENG', labelMap: { Alpha: 'alpha', Beta: 'beta' }, maxConcurrent: 0, usageGate: { enabled: false } }));
   writeFileSync(join(state, 'lifecycle.json'), JSON.stringify(lifecycle));
-  const run = (...args) => spawnSync(process.execPath, [bin, ...args], {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  const runIn = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], {
+    cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, ISSUE_MINER_HOME: home, ISSUE_MINER_CONFIG: join(home, 'config.json'), ISSUE_MINER_STATE_DIR: state, ISSUE_MINER_NO_NOTIFY: '1', LINEAR_API_KEY: 'lin_test' },
   });
+  const run = (...args) => runIn(undefined, ...args);
   const lc = () => JSON.parse(readFileSync(join(state, 'lifecycle.json'), 'utf8'));
   const events = () => readFileSync(join(state, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  return { run, lc, events, home };
+  return { run, runIn, lc, events, home };
 }
 
 test('route <ID> <dir>: moves a tracked issue to another project, drops its workdir, pins it; --unpin undoes the pin', () => {
@@ -43,7 +44,7 @@ test('route <ID> <dir> refuses: an unknown dir, an issue with a PR, an untracked
   const sb = sandbox({ 'ENG-1': { state: 'pr-open', title: 'x', projectRel: 'alpha', prUrl: 'https://example.test/pr/1' }, 'ENG-2': { state: 'coding', projectRel: 'alpha' } });
   const out = (r) => r.stdout + r.stderr;
   assert.match(out(sb.run('route', 'ENG-1', 'beta')), /already has a PR/);
-  assert.match(out(sb.run('route', 'ENG-2', 'nowhere')), /Project dir does not exist/);
+  assert.match(out(sb.run('route', 'ENG-2', 'nowhere')), /No project dir "nowhere" inside the workspace root/);
   assert.match(out(sb.run('route', 'ENG-3', 'beta')), /No lifecycle entry for ENG-3/);
   assert.match(out(sb.run('route', 'ENG-2')), /Usage: issue-miner route/);
   assert.equal(sb.lc()['ENG-1'].projectRel, 'alpha');
@@ -65,4 +66,25 @@ test('rerouteFor: labels re-route an issue, but not one routed by hand (said onc
 
   assert.deepEqual(rerouteFor('ENG-1', { projectRel: 'beta' }, beta), { patch: {} });
   assert.deepEqual(rerouteFor('ENG-1', { projectRel: 'alpha' }, null), { patch: {} });
+});
+
+test('route <ID> <dir>: the dir as typed — root-relative, with the root’s own name first, absolute, or relative to the current dir; never outside the root', () => {
+  const sb = sandbox({ 'ENG-1': { state: 'coding', projectRel: 'alpha' } });
+  const to = (...args) => { const r = sb.runIn(...args); assert.equal(r.status, 0, r.stdout + r.stderr); return sb.lc()['ENG-1'].projectRel; };
+  assert.equal(to(undefined, 'route', 'ENG-1', `${basename(sb.home)}/beta`), 'beta');
+  assert.equal(to(undefined, 'route', 'ENG-1', join(sb.home, 'alpha')), 'alpha');
+  assert.equal(to(join(sb.home, 'alpha'), 'route', 'ENG-1', '../beta'), 'beta');
+  const out = sb.run('route', 'ENG-1', dirname(sb.home));
+  assert.notEqual(out.status, 0);
+  assert.match(out.stdout + out.stderr, /inside the workspace root/);
+  assert.equal(sb.lc()['ENG-1'].projectRel, 'beta');
+});
+
+test('rerouteFor: an issue with a PR is never re-routed by label (said once)', () => {
+  const lc = { projectRel: 'alpha', prUrl: 'https://example.test/pr/9', worktreePath: '/w/wt' };
+  const kept = rerouteFor('ENG-1', lc, { rel: 'beta', abs: '/w/beta' }, ['Beta']);
+  assert.equal(kept.drop, undefined);
+  assert.deepEqual(kept.patch, { routePinnedNote: 'beta' });
+  assert.match(kept.say, /kept in alpha, where its PR is open \(https:\/\/example.test\/pr\/9\)/);
+  assert.deepEqual(rerouteFor('ENG-1', { ...lc, routePinnedNote: 'beta' }, { rel: 'beta', abs: '/w/beta' }), { patch: {} });
 });
