@@ -909,6 +909,7 @@
       <pre class="log" hidden></pre>
       <ol class="mini">${mine.map((e) => `<li><time>${hhmm(e.ms)}</time><span>${describe(e)}</span></li>`).join('')}</ol>`;
     if (!details.has(selected)) loadDetails(selected).then(() => { lastSel = null; renderPanel(true); });
+    else renderSteer();
   }
   $('issues').addEventListener('click', (ev) => { const b = ev.target.closest('button.issue[data-id]'); if (b) { selected = b.dataset.id; renderPanel(true); } });
   function renderLegend() {
@@ -944,7 +945,8 @@
     const since = r.since ? `, waiting since ${new Date(r.since).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` : '';
     return esc(`${what}${r.repo ? ` of ${r.repo}` : ''}${since}${r.tag ? ` (tag ${r.tag})` : ''}`);
   }
-  const btns = (id) => (TOKEN ? actionsFor(id).map((a) => `<button type="button" class="act${a.primary ? ' primary' : ''}" data-act="${a.action}" data-id="${esc(id)}" data-confirm="${a.confirm ? 1 : ''}" title="${esc(a.hint)}">${esc(a.label)}</button>`).join('') : '');
+  const btns = (id) => (TOKEN ? actionsFor(id).map((a) => `<button type="button" class="act${a.primary ? ' primary' : ''}" data-act="${a.action}" data-id="${esc(id)}" data-confirm="${a.confirm ? 1 : ''}" title="${esc(a.hint)}">${esc(a.label)}</button>`).join('')
+    + `<button type="button" class="act${snap[id]?.attn ? ' primary' : ''}" data-steer="${esc(id)}" title="Write a note for its agents, re-run or move it, or dismiss what it waits on.">Steer…</button>` : '');
   const links = (d) => [d?.prUrl && `<a href="${esc(d.prUrl)}" target="_blank" rel="noopener">Open PR ↗</a>`, d?.url && `<a href="${esc(d.url)}" target="_blank" rel="noopener">Open issue ↗</a>`].filter(Boolean).join('');
   function toast(text, tone = '') {
     const el = document.createElement('div'); el.className = `toast ${tone}`; el.textContent = text;
@@ -978,6 +980,99 @@
     box.hidden = false; box.textContent = 'Loading…';
     try { const r = await (await fetch(`api/log/${encodeURIComponent(id)}`, { cache: 'no-store' })).json(); box.textContent = (r.lines ?? []).slice(-30).join('\n') || 'No log yet.'; box.scrollTop = box.scrollHeight; } catch (err) { box.textContent = err.message; }
   }
+
+  // ---- steer: your note to the agents, moving an issue between stages, dismissing ----------
+  const drafts = new Map(); // id -> unsent note
+  let steerFor = null, steerKey = '';
+  // What "then" defaults to: run the stage again, or the stage that acts on a note from where it waits.
+  function suggestThen(d) {
+    if (d.running) return 'save';
+    if (d.agentStage) return 'rerun';
+    if (d.state === 'awaiting-approval') return 'planning';
+    if (d.state === 'release-failed') return 'release-fixing';
+    if (d.prUrl && !/^(merged|released|closed|done)$/.test(d.state)) return 'pr-fixing';
+    if (/^(failed|on-hold|aborted)$/.test(d.state)) return 'coding';
+    return 'save';
+  }
+  const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+  function renderSteer(force = false) {
+    const box = $('steer'), d = selected ? details.get(selected) : null;
+    if (!TOKEN || !d) { box.hidden = true; return; }
+    const key = JSON.stringify([selected, d.state, Boolean(d.running), d.attention, d.notes?.length, d.paused]);
+    if (!force && key === steerKey) return;
+    // Rebuilding the selects under an open one would reset what you are picking.
+    if (!force && steerFor === selected && document.activeElement?.tagName === 'SELECT' && box.contains(document.activeElement)) return;
+    steerKey = key;
+    if (steerFor !== selected) { $('steer-text').value = drafts.get(selected) ?? ''; steerFor = selected; }
+    box.hidden = false;
+    $('steer-id').textContent = selected;
+    const why = $('steer-why');
+    why.className = `hint${d.attention ? ' warn' : ''}`;
+    why.textContent = d.running ? `A ${d.running.stage ?? ''} session is running: your note reaches the next session of this issue. Moving it waits until this one ends.`
+      : d.attention ? `Needs you: ${d.attention}`
+      : `In ${d.state}. Your note goes into every later session of this issue; the newest note wins.`;
+    const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
+    const agent = new Set(d.agentStates ?? []);
+    const then = ['<option value="save">Just save it (the next session reads it)</option>'];
+    if (!d.running) {
+      if (d.agentStage) then.push(opt('rerun', `Re-run ${d.state} now`));
+      then.push(`<optgroup label="Move to and start">${[...agent].filter((s) => s !== d.state).map((s) => opt(s, `Move to ${s} and start it`)).join('')}</optgroup>`);
+      then.push(`<optgroup label="Move to (no agent)">${(d.states ?? []).filter((s) => !agent.has(s) && s !== d.state).map((s) => opt(s, `Move to ${s}`)).join('')}</optgroup>`);
+    }
+    const sel = $('steer-then'); sel.innerHTML = then.join(''); sel.value = suggestThen(d); if (!sel.value) sel.value = 'save';
+    $('move-to').innerHTML = '<option value="">Pick a stage…</option>' + (d.states ?? []).filter((s) => s !== d.state).map((s) => opt(s, agent.has(s) ? `${s} (an agent starts it)` : s)).join('');
+    $('move-to').disabled = $('move-go').disabled = Boolean(d.running);
+    $('dismiss').hidden = !d.attention;
+    $('steer-notes').innerHTML = (d.notes ?? []).slice().reverse().map((n) => `<li><time>${esc(when(n.at))}</time>${n.state ? `<span class="chip idle">${esc(n.state)}</span> ` : ''}${esc(n.text)}</li>`).join('');
+  }
+  async function postAction(id, action, extra = {}) {
+    try {
+      const r = await fetch('api/action', { method: 'POST', headers: { 'content-type': 'application/json', 'x-town-token': TOKEN }, body: JSON.stringify({ id, action, ...extra }) });
+      const body = await r.json().catch(() => ({}));
+      const last = String(body.out ?? body.error ?? '').split('\n').filter(Boolean).pop() ?? '';
+      toast(`${action}: ${body.ok ? 'done' : 'failed'}${last ? ` · ${last}` : ''}`, body.ok ? 'good' : 'bad');
+      return Boolean(body.ok);
+    } catch (err) { toast(`${action} failed: ${err.message}`, 'bad'); return false; }
+  }
+  async function afterSteer(id) { await loadDetails(id); renderPanel(true); renderSteer(true); if (popFor?.id === id) refreshPop(); }
+  // A second click within 4 s confirms (moves that skip stages, dismissing).
+  function armed(btn) {
+    if (btn.dataset.armed) return true;
+    btn.dataset.armed = '1'; const was = btn.textContent; btn.textContent = `Sure? ${was}`; btn.classList.add('armed');
+    setTimeout(() => { delete btn.dataset.armed; btn.textContent = was; btn.classList.remove('armed'); }, 4000);
+    return false;
+  }
+  $('steer-text').addEventListener('input', (ev) => { if (steerFor) drafts.set(steerFor, ev.target.value); });
+  $('steer-text').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) $('steer-send').click(); });
+  $('steer-send').addEventListener('click', async (ev) => {
+    const id = steerFor, text = $('steer-text').value.trim(), then = $('steer-then').value;
+    if (!id) return;
+    if (!text) { toast('Write a note first.', 'bad'); $('steer-text').focus(); return; }
+    const btn = ev.currentTarget; btn.disabled = true; btn.textContent = 'Sending…';
+    const ok = await postAction(id, 'steer', { text, then });
+    btn.disabled = false; btn.textContent = 'Send';
+    if (ok) { drafts.delete(id); $('steer-text').value = ''; }
+    await afterSteer(id);
+  });
+  $('move-go').addEventListener('click', async (ev) => {
+    const id = steerFor, state = $('move-to').value;
+    if (!id || !state) { toast('Pick a stage first.', 'bad'); return; }
+    if (!armed(ev.currentTarget)) return;
+    await postAction(id, 'move', { state }); await afterSteer(id);
+  });
+  $('dismiss').addEventListener('click', async (ev) => {
+    const id = steerFor; if (!id || !armed(ev.currentTarget)) return;
+    await postAction(id, 'dismiss'); await afterSteer(id);
+  });
+  // "Steer" buttons elsewhere (card, needs-you list): pick the issue and jump to the box.
+  document.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-steer]'); if (!b) return;
+    ev.stopPropagation(); closePop();
+    selected = b.dataset.steer; renderPanel(true);
+    await loadDetails(selected); renderSteer(true);
+    $('steer').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+    $('steer-text').focus({ preventScroll: true });
+  });
 
   // ---- the card a click opens ---------------------------------------------------------------
   const pop = $('pop');
@@ -1062,11 +1157,11 @@
       : S.gate ? `Limit reached: agents are on a break${S.gate.resumesAt ? ` until ${hhmm(S.gate.resumesAt)} (${countdown(S.gate.resumesAt - t)})` : ''}.`
       : `New launches hold at ${S.limits.fiveHour}% (5h) / ${S.limits.sevenDay}% (7d) · as of ${hhmm(S.usage.at)}`;
     $('needlist').innerHTML = n ? S.needsYou.map((x) => `<li><span class="nid">${esc(x.id)} <span class="chip" style="--chip:var(--r-${(roomOfState(x.state) ?? ROOM.you).key})">${esc(x.state)}</span></span>
-        <button type="button" class="act primary" data-jump="${esc(x.id)}">Open</button>
+        <span class="nacts"><button type="button" class="act primary" data-steer="${esc(x.id)}">Steer…</button><button type="button" class="act" data-jump="${esc(x.id)}">Open</button></span>
         <span class="nnote">${esc(x.note)}</span><span class="ntitle">${esc(x.title)}</span></li>`).join('')
       : '<li class="empty">Nothing waits on you.</li>';
-    const per = S[period], top = Math.max(0.01, ...per.stages.map((r) => r.cost));
-    $('stages').querySelector('tbody').innerHTML = per.stages.length ? per.stages.map((r) => `<tr><td>${esc(r.stage)}</td><td>${r.sessions || '–'}</td>
+    const per = S[period], rows = per.stages.filter((r) => r.sessions || r.cost), top = Math.max(0.01, ...rows.map((r) => r.cost));
+    $('stages').querySelector('tbody').innerHTML = rows.length ? rows.map((r) => `<tr><td>${esc(r.stage)}</td><td>${r.sessions || '–'}</td>
         <td class="barcell"><span class="bar" style="width:${Math.round((r.cost / top) * 100)}%"></span><span>${r.cost ? money(r.cost) : '–'}</span></td><td>${mins(r.medianMin)}</td></tr>`).join('')
       : '<tr><td colspan="4" class="empty">No sessions yet.</td></tr>';
     $('stagenote').textContent = `${period === 'today' ? 'Today' : 'Last 7 days'}: ${per.sessions} sessions, ${money(per.cost)}${per.costPending ? ` (${per.costPending} still running or without a cost)` : ''}. Median time = how long issues stay in that stage.`;

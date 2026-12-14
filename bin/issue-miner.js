@@ -5,7 +5,7 @@ import { cmdReview, cmdQaJob, cmdQaComment, cmdJobs } from '../lib/job-commands.
 import { cmdHook, cmdOnExit, cmdQaDone, cmdQaProvisioned } from '../lib/commands/callbacks.js';
 import { cmdHelp } from '../lib/commands/help.js';
 import { cmdInit } from '../lib/commands/init.js';
-import { cmdAbort, cmdAdvance, cmdApprove, cmdDebug, cmdDone, cmdPause, cmdPoll, cmdRequeue, cmdReset, cmdResume, cmdRoute, cmdSetPr, cmdSkip, cmdStart, cmdTriage } from '../lib/commands/issue.js';
+import { cmdSteer, cmdDismiss, cmdAbort, cmdAdvance, cmdApprove, cmdDebug, cmdDone, cmdPause, cmdPoll, cmdRequeue, cmdReset, cmdResume, cmdRoute, cmdSetPr, cmdSkip, cmdStart, cmdTriage } from '../lib/commands/issue.js';
 import { cmdLogs } from '../lib/commands/logs.js';
 import { cmdCleanup, cmdLearn, cmdMissed, cmdRebase, cmdReconcile, cmdReleaseFix, cmdReleasePoll, cmdSupervise } from '../lib/commands/maintenance.js';
 import { cmdCost, cmdFocus, cmdLifecycle, cmdList, cmdStats, cmdStatus, cmdSummary, cmdTui } from '../lib/commands/status.js';
@@ -42,6 +42,8 @@ const COMMANDS = {
   cost: cmdCost,
   stats: cmdStats,
   advance: cmdAdvance,
+  steer: cmdSteer,
+  dismiss: cmdDismiss,
   'set-pr': cmdSetPr,
   pause: cmdPause,
   resume: cmdResume,
