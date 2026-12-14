@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Issue Miner Town: when an issue moves on to its next stage with the same agent, that agent goes on with it (it carries the card over and sits down) instead of walking back to the lounge while a second copy of it comes out to take the issue. A different agent taking over still walks in from the lounge.
 - `issue-miner route <ID> <dir>` takes the dir as you type it: relative to the workspace root, starting with the root's own name, absolute, or relative to the current dir (it must be inside the root). Before, `jungle/booking` with the root `jungle` looked for `jungle/jungle/booking`.
 - A Linear refresh never re-routes an issue that has a PR by its labels (that dropped its worktree and orphaned the PR); the event log says once that its labels point elsewhere.
 - `issue-miner route <ID> <dir>`: put a tracked issue in another project by hand (its worktree is dropped; refused once it has a PR) and pin it there. A later refresh from Linear (`start`, `triage`) no longer re-routes it by label; the event log says once that its labels point elsewhere. `route <ID> --unpin` follows the labels again. `route` with no argument is the interactive labelling as before.
