@@ -986,12 +986,20 @@
       return;
     }
     if (!snap[selected]) snap[selected] = fresh();
-    $('issues').innerHTML = [...IDS].sort().map((id) => {
+    // Live issues first (what needs you on top); the ended ones (released, closed…) folded away.
+    const row = (id) => {
       const s = snap[id];
       const ag = s.session ? agentInfo(s.session.agent).label : '';
       return `<li><button type="button" class="issue${id === selected ? ' sel' : ''}" data-id="${id}" aria-pressed="${id === selected}">
         <span class="dot" style="background:var(--i${colorIndex[id] + 1})"></span><span class="id">${id}</span>${s.seen ? stateChip(s) : '<span class="chip idle">not in yet</span>'}<span class="who">${ag}</span></button></li>`;
-    }).join('');
+    };
+    const ended = (id) => EXIT_STATES.has(snap[id].state);
+    const liveIds = [...IDS].filter((id) => !ended(id)).sort((a, b) => (needsYou(snap[b]) - needsYou(snap[a])) || a.localeCompare(b));
+    const doneIds = [...IDS].filter(ended).sort();
+    const wasOpen = $('issues').querySelector('details.ended')?.open ?? false;
+    $('issues').innerHTML = (liveIds.map(row).join('') || '<li class="empty">Nothing in flight.</li>')
+      + (doneIds.length ? `<li><details class="ended"${wasOpen || doneIds.includes(selected) ? ' open' : ''}><summary>Ended (${doneIds.length})</summary><ul>${doneIds.map(row).join('')}</ul></details></li>` : '');
+    $('issuecount').textContent = `${liveIds.length} in flight`;
     $('end').textContent = hhmm(T1);
     const recent = EVENTS.slice(0, ptr).filter((e) => !e.seed).slice(-7).reverse();
     $('ticker').innerHTML = recent.map((e) => `<li><time>${hhmm(e.ms)}</time><span class="id">${esc(e.id.replace(/^[A-Za-z]+-/, ''))}</span><span class="what">${describe(e)}</span></li>`).join('') || '<li class="empty">Nothing yet. Press Play.</li>';
@@ -1289,7 +1297,7 @@
     renderReleases();
     if (popFor?.kind === 'room' && popFor.room.key === 'launch') refreshPop();
   }
-  const STAGE_MARK = { done: '✓', deploying: '…', watching: '👁', deployed: '↑', waiting: '⏳', failed: '✗', todo: '' };
+  const STAGE_MARK = { done: '✓', deploying: '…', watching: '◉', deployed: '↑', waiting: '○', failed: '✗', todo: '' };
   const relStatus = { failed: 'failed', deploying: 'deploying', watching: 'watching', deployed: 'deployed, not checked', waiting: 'waiting for the release', todo: 'queued', shipped: 'shipped' };
   const STAGE_SAYS = { done: 'deployed and checked', deploying: 'deploying', watching: 'deployed, issue-miner checking it', deployed: 'deployed (GitHub), issue-miner has not checked it', waiting: 'waiting for the release', failed: 'failed', todo: 'not yet' };
   const ago = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `${m} min` : m < 1440 ? `${(m / 60).toFixed(m < 600 ? 1 : 0)} h` : `${Math.round(m / 1440)} d`; };
@@ -1313,7 +1321,13 @@
   }
   function renderReleases() {
     const el = $('rellist'); if (!el) return;
-    el.innerHTML = RELEASES == null ? '<li class="empty">Loading…</li>' : RELEASES.length ? RELEASES.map((g) => releaseHtml(g)).join('') : '<li class="empty">No release in flight.</li>';
+    if (RELEASES == null) { el.innerHTML = '<li class="empty">Loading…</li>'; return; }
+    // Releases still on their way first; the shipped ones folded away (kept open if you opened them).
+    const going = RELEASES.filter((g) => g.status !== 'shipped'), shipped = RELEASES.filter((g) => g.status === 'shipped');
+    const wasOpen = el.querySelector('details.shipped')?.open ?? false;
+    el.innerHTML = (going.map((g) => releaseHtml(g)).join('') || '<li class="empty">No release on its way.</li>')
+      + (shipped.length ? `<li><details class="ended shipped"${wasOpen ? ' open' : ''}><summary>Shipped (${shipped.length})</summary><ul class="rellist">${shipped.map((g) => releaseHtml(g, 3)).join('')}</ul></details></li>` : '');
+    const c = $('relcount'); if (c) c.textContent = going.length ? `${going.length} on the way` : '';
   }
   // Poll now: release-poll for each issue of the release, then read the pad again (the server
   // answers with its last copy while it refreshes, hence the second read).
