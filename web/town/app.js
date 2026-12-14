@@ -473,7 +473,7 @@
     wallN(x0, x1, y, z0, z1, '#1b1f1d');
     wallN(x0 + 0.06, x1 - 0.06, y + 0.005, z0 + 1, z1 - 1, '#0e1915');
     wallText(mid, y + 0.01, z1 - 4, 'RELEASES', 8, '#cfe3d9', 'pixel', '700');
-    const list = RELEASES ?? [];
+    const list = RELEASES ? padRels() : [];
     if (!list.length) { wallText(mid, y + 0.01, (z0 + z1) / 2 - 2, RELEASES ? 'all quiet' : '…', 7, '#9fb8ad', 'mono'); return; }
     const LIGHT = { done: '#46d17f', deploying: '#ffb347', watching: '#ffb347', deployed: '#3ec1d3', waiting: '#7aa0ff', failed: '#ff5d5d', todo: '#2a3631' };
     const blink = reduced ? 1 : 0.55 + 0.45 * Math.sin(now() * 4);
@@ -1220,7 +1220,7 @@
       const ids = inRoom(w.room);
       html = `<h3><span class="cap" style="background:var(--r-${w.room.key})"></span>${esc(w.room.name)}</h3>
         <p class="muted">${ROOM_ABOUT[w.room.key]}</p>
-        ${w.room.key === 'launch' && RELEASES?.length ? `<ul class="rellist">${RELEASES.slice(0, 4).map((g) => releaseHtml(g, 4)).join('')}</ul>${RELEASES.length > 4 ? `<p class="muted">${RELEASES.length - 4} more in the Releases panel.</p>` : ''}`
+        ${w.room.key === 'launch' && padRels().length ? `<ul class="rellist">${padRels().slice(0, 4).map((g) => releaseHtml(g, 4)).join('')}</ul>${padRels().length > 4 ? `<p class="muted">${padRels().length - 4} more in the Releases panel.</p>` : ''}`
           : w.room.key === 'lounge' ? `<p>${idleAgents().map((a) => esc(agentInfo(a).label)).join(', ') || 'Nobody free right now.'}</p>`
           : ids.length ? `<ul class="roomlist">${ids.map((id) => `<li><button type="button" class="linkish" data-jump="${esc(id)}">${esc(id)}</button> ${stateChip(snap[id])} <span class="muted">${esc((TITLES[id] ?? '').slice(0, 48))}</span></li>`).join('')}</ul>` : '<p class="muted">Empty right now.</p>'}`;
     }
@@ -1298,7 +1298,7 @@
     if (popFor?.kind === 'room' && popFor.room.key === 'launch') refreshPop();
   }
   const STAGE_MARK = { done: '✓', deploying: '…', watching: '◉', deployed: '↑', waiting: '○', failed: '✗', todo: '' };
-  const relStatus = { failed: 'failed', deploying: 'deploying', watching: 'watching', deployed: 'deployed, not checked', waiting: 'waiting for the release', todo: 'queued', shipped: 'shipped' };
+  const relStatus = { failed: 'failed', deploying: 'deploying', watching: 'watching', deployed: 'deployed, not checked', waiting: 'waiting for the release', todo: 'queued', unchecked: 'shipped, not checked', shipped: 'shipped' };
   const STAGE_SAYS = { done: 'deployed and checked', deploying: 'deploying', watching: 'deployed, issue-miner checking it', deployed: 'deployed (GitHub), issue-miner has not checked it', waiting: 'waiting for the release', failed: 'failed', todo: 'not yet' };
   const ago = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `${m} min` : m < 1440 ? `${(m / 60).toFixed(m < 600 ? 1 : 0)} h` : `${Math.round(m / 1440)} d`; };
   const stageChip = (s) => {
@@ -1315,28 +1315,86 @@
         <span class="chip${g.unwatched ? ' need' : ''}" style="--chip:var(--r-launch)">${g.unwatched ? 'not watched' : esc(relStatus[g.status] ?? g.status)}</span></div>
       <div class="rstages">${g.stages.map((s, i) => `${i ? '<span aria-hidden="true">→</span>' : ''}${stageChip(s)}`).join('')}</div>
       ${g.unwatched ? `<p class="runwatched">Not watched: ${g.unwatched.issues.map(esc).join(', ')} ${g.unwatched.issues.length === 1 ? 'has' : 'have'} a release check overdue by ${ago(g.unwatched.since)}. No watch follows ${g.unwatched.issues.length === 1 ? 'it' : 'them'}.</p>` : ''}
-      ${TOKEN && g.pollable?.length ? `<div class="acts"><button type="button" class="act${g.unwatched ? ' primary' : ''}" data-relpoll="${esc(g.pollable.join(' '))}" title="issue-miner release-poll ${esc(g.pollable.join(' '))}: look for the deploys now and run a check that is due">Poll now</button></div>` : ''}
+      ${relActs(g)}
       <ul class="rprs">${head.map(pr).join('')}</ul>
       ${rest.length ? `<details><summary>${rest.length} more PR${rest.length === 1 ? '' : 's'}</summary><ul class="rprs">${rest.map(pr).join('')}</ul></details>` : ''}</li>`;
   }
+  // A release's buttons (with a token): run a check of its deploy now, look for its deploys/tag,
+  // mark it released by hand (asks twice), hide a shipped-but-unchecked one.
+  function relActs(g) {
+    if (!TOKEN) return '';
+    const ids = (a) => esc((a ?? []).join(' '));
+    const urgent = g.unwatched || ['deployed', 'unchecked'].includes(g.status);
+    const b = [];
+    if (g.checkable?.length) b.push(`<button type="button" class="act${urgent ? ' primary' : ''}" data-relact="release-check" data-ids="${ids(g.checkable)}" title="issue-miner release-check ${ids(g.checkable)}: a check of the deploy (logs, errors) now, whatever the schedule">Check now</button>`);
+    if (g.pollable?.length) b.push(`<button type="button" class="act" data-relact="release-poll" data-ids="${ids(g.pollable)}" title="issue-miner release-poll ${ids(g.pollable)}: look for the release tag and the deploys now, and run a check that is due">Look for deploys</button>`);
+    if (g.releasable?.length) b.push(`<button type="button" class="act" data-relact="mark-released" data-confirm="Sure? Mark released" data-ids="${ids(g.releasable)}" title="Stop following it: you checked it yourself (issue-miner advance <ID> released)">Mark released</button>`);
+    if (g.status === 'unchecked') b.push(`<button type="button" class="act" data-relhide="${esc(g.key)}" title="Hide this release here (this browser only)">Hide</button>`);
+    return b.length ? `<div class="racts">${b.join('')}</div>` : '';
+  }
+  // Releases shipped and checked leave the pad; shipped unchecked ones stay until checked or hidden.
+  const HIDDEN_KEY = 'town.hiddenReleases';
+  const padRels = () => (RELEASES ?? []).filter((g) => g.status !== 'shipped' && !hiddenRels().has(g.key));
+  const hiddenRels = () => { try { return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]')); } catch { return new Set(); } };
   function renderReleases() {
     const el = $('rellist'); if (!el) return;
     if (RELEASES == null) { el.innerHTML = '<li class="empty">Loading…</li>'; return; }
-    // Releases still on their way first; the shipped ones folded away (kept open if you opened them).
-    const going = RELEASES.filter((g) => g.status !== 'shipped'), shipped = RELEASES.filter((g) => g.status === 'shipped');
-    const wasOpen = el.querySelector('details.shipped')?.open ?? false;
-    el.innerHTML = (going.map((g) => releaseHtml(g)).join('') || '<li class="empty">No release on its way.</li>')
-      + (shipped.length ? `<li><details class="ended shipped"${wasOpen ? ' open' : ''}><summary>Shipped (${shipped.length})</summary><ul class="rellist">${shipped.map((g) => releaseHtml(g, 3)).join('')}</ul></details></li>` : '');
+    const hidden = hiddenRels();
+    const shown = padRels();
+    const gone = RELEASES.length - shown.length;
+    el.innerHTML = (shown.map((g) => releaseHtml(g)).join('') || '<li class="empty">Nothing on its way: every release is shipped and checked.</li>')
+      + (gone ? `<li class="relhidden">${gone} shipped and checked${hidden.size ? ' or hidden' : ''} not shown.${hidden.size ? ' <button type="button" class="linkish" data-relunhide>Show hidden</button>' : ''}</li>` : '');
+    const going = shown.filter((g) => g.status !== 'unchecked');
     const c = $('relcount'); if (c) c.textContent = going.length ? `${going.length} on the way` : '';
+    const alert = shown.filter((g) => g.unwatched || g.status === 'failed' || g.status === 'unchecked' || g.status === 'deployed');
+    const k = $('k-rel');
+    if (k) {
+      k.querySelector('.k-val').textContent = String(going.length);
+      k.querySelector('.k-sub').textContent = alert.length ? `${alert.length} to check: ${alert.map((g) => g.tag ?? g.title).slice(0, 3).join(', ')}` : going.length ? 'all followed' : 'nothing on its way';
+      k.classList.toggle('alert', alert.length > 0);
+    }
   }
-  // Poll now: release-poll for each issue of the release, then read the pad again (the server
-  // answers with its last copy while it refreshes, hence the second read).
+  // Release buttons: run the action for each issue of the release, then read the pad again (the
+  // server answers with its last copy while it refreshes, hence the second read).
   document.addEventListener('click', async (ev) => {
-    const b = ev.target.closest('[data-relpoll]'); if (!b || b.disabled) return;
-    ev.stopPropagation(); b.disabled = true; b.textContent = 'Polling…';
-    for (const id of b.dataset.relpoll.split(' ')) await postAction(id, 'release-poll');
+    const unhide = ev.target.closest('[data-relunhide]');
+    if (unhide) { try { localStorage.removeItem(HIDDEN_KEY); } catch { /* private mode */ } renderReleases(); return; }
+    const hide = ev.target.closest('[data-relhide]');
+    if (hide) { const h = hiddenRels(); h.add(hide.dataset.relhide); try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...h])); } catch { /* private mode */ } renderReleases(); return; }
+    const b = ev.target.closest('[data-relact]'); if (!b || b.disabled) return;
+    ev.stopPropagation();
+    if (b.dataset.confirm && !b.classList.contains('armed')) {
+      b.classList.add('armed'); const was = b.textContent; b.textContent = b.dataset.confirm;
+      setTimeout(() => { if (b.isConnected && b.classList.contains('armed')) { b.classList.remove('armed'); b.textContent = was; } }, 4000);
+      return;
+    }
+    b.disabled = true; b.classList.remove('armed'); b.textContent = `${b.textContent.replace(/^Sure\? /, '')}…`;
+    for (const id of b.dataset.ids.split(' ').filter(Boolean)) await postAction(id, b.dataset.relact);
     await loadReleases(); setTimeout(loadReleases, 25_000);
   });
+  // Monitor / Stats tabs (deep link: #stats). The office canvas re-fits when it shows again.
+  const TABS = ['monitor', 'stats'];
+  function showTab(name, focus) {
+    if (!TABS.includes(name)) name = 'monitor';
+    for (const t of TABS) {
+      const tab = $(`tab-${t}`), on = t === name;
+      tab.setAttribute('aria-selected', String(on)); tab.tabIndex = on ? 0 : -1;
+      $(`view-${t}`).hidden = !on;
+      if (on && focus) tab.focus();
+    }
+    if (name === 'monitor') dispatchEvent(new Event('resize'));
+    if (location.hash.slice(1) !== name) history.replaceState(null, '', name === 'monitor' ? location.pathname + location.search : `#${name}`);
+  }
+  for (const t of TABS) $(`tab-${t}`).addEventListener('click', () => showTab(t));
+  $('tab-monitor').parentElement.addEventListener('keydown', (ev) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) return;
+    const cur = TABS.findIndex((t) => $(`tab-${t}`).getAttribute('aria-selected') === 'true');
+    const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? TABS.length - 1 : (cur + (ev.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
+    ev.preventDefault(); showTab(TABS[next], true);
+  });
+  addEventListener('hashchange', () => showTab(location.hash.slice(1)));
+  showTab(location.hash.slice(1));
+  $('k-rel').addEventListener('click', () => $('releases').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }));
   loadReleases();
   setInterval(loadReleases, 60_000);
   setInterval(renderSummary, 1000); // countdowns
