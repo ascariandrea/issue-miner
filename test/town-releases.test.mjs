@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { prsInNotes, townReleases, makeReleaseCache } = await import('../lib/town-releases.js');
+const { prsInNotes, townReleases, makeReleaseCache, githubDeploy } = await import('../lib/town-releases.js');
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0);
 const ago = (min) => new Date(NOW - min * 60_000).toISOString();
@@ -38,6 +38,7 @@ test('townReleases: groups by tag (from notes or lc.release.tag), lists every PR
   const calls = [];
   const gh = async (args) => {
     calls.push(args.join(' '));
+    if (args[0] === 'api' && !args[1].startsWith('repos/o/r/releases')) return null;
     if (args[0] === 'api') return [
       { tag_name: 'v1.2.0', name: 'v1.2.0', html_url: 'https://github.com/o/r/releases/tag/v1.2.0', published_at: ago(40), body: '* a ([#11](x)) ([a](y))\n* other team ([#12](x)) ([b](y))' },
       { tag_name: 'v1.3.0', name: 'v1.3.0', html_url: 'https://github.com/o/r/releases/tag/v1.3.0', published_at: ago(15), body: '* b ([#14](x)) ([c](y))' },
@@ -52,13 +53,14 @@ test('townReleases: groups by tag (from notes or lc.release.tag), lists every PR
   const v12 = by['o/r@v1.2.0'];
   assert.deepEqual(v12.issues, ['ENG-1']);
   assert.deepEqual(v12.prs.map((p) => [p.number, p.issue ?? null]), [[11, 'ENG-1'], [12, null]]);
-  assert.deepEqual(v12.stages, [{ name: 'staging', status: 'watching' }, { name: 'production', status: 'todo' }]);
+  const ns = (g) => g.stages.map(({ name, status }) => ({ name, status }));
+  assert.deepEqual(ns(v12), [{ name: 'staging', status: 'watching' }, { name: 'production', status: 'todo' }]);
   assert.equal(v12.url, 'https://github.com/o/r/releases/tag/v1.2.0');
 
   const next = by['o/r@next'];
   assert.equal(next.kind, 'next'); assert.equal(next.title, 'release 1.4.0'); assert.equal(next.url, 'https://github.com/o/r/pull/99');
   assert.deepEqual(next.prs.map((p) => [p.number, p.issue ?? null]), [[20, 'ENG-3'], [21, null]]);
-  assert.deepEqual(next.stages, [{ name: 'staging', status: 'done' }, { name: 'production', status: 'waiting' }]);
+  assert.deepEqual(ns(next), [{ name: 'staging', status: 'done' }, { name: 'production', status: 'waiting' }]);
 
   // Cached: a second call within the TTL asks GitHub nothing.
   const n = calls.length;
@@ -80,4 +82,80 @@ test('townReleases: GitHub down → our own PRs still listed; a failed release s
   assert.equal(fresh.kind, 'next');
   assert.deepEqual(fresh.stages.map((s) => s.status), ['deploying', 'todo']);
   assert.equal(fresh.prs[0].title, 'Fresh merge');
+});
+
+// A fake GitHub: releases, Actions runs and jobs, commit comparisons and tag commits.
+function fakeGh({ runs = [], jobs = {}, contains = () => true, releases = [] } = {}) {
+  const calls = [];
+  const gh = async (args) => {
+    calls.push(args.join(' '));
+    const path = args[1] ?? '';
+    if (args[0] === 'pr') return [];
+    if (/\/releases\?/.test(path)) return releases;
+    if (/\/actions\/runs\?/.test(path)) return { runs };
+    const j = /\/actions\/runs\/(\d+)\/jobs/.exec(path);
+    if (j) return { jobs: jobs[j[1]] ?? [] };
+    const c = /\/compare\/(.+?)\.\.\.(\w+)$/.exec(path);
+    if (c) return { status: contains(c[1], c[2]) ? 'ahead' : 'behind' };
+    const t = /\/commits\/(.+)$/.exec(path);
+    if (t) return { sha: `sha-of-${decodeURIComponent(t[1])}` };
+    return null;
+  };
+  return { gh, calls };
+}
+
+test('githubDeploy: the oldest successful deploy job on a commit that contains the change; PR runs and other jobs ignored', async () => {
+  const { gh, calls } = fakeGh({
+    runs: [
+      { id: 3, sha: 'c3', event: 'workflow_dispatch', name: 'ci-api', createdAt: ago(10) },
+      { id: 1, sha: 'c1', event: 'push', name: 'ci-api', createdAt: ago(50) },
+      { id: 2, sha: 'c2', event: 'pull_request', name: 'ci-api', createdAt: ago(40) },
+    ],
+    jobs: {
+      1: [{ name: 'ci / deploy-staging', conclusion: 'success', at: ago(45), url: 'u1' }],
+      2: [{ name: 'ci / deploy-production', conclusion: 'success', at: ago(35), url: 'u2' }],
+      3: [{ name: 'ci / common / deploy / deploy-production', conclusion: 'success', at: ago(8), url: 'u3' }],
+    },
+  });
+  const cache = makeReleaseCache();
+  const d = await githubDeploy({ repo: 'o/r', base: 'main', fromSha: 'tagsha', since: ago(60), stage: { deployJob: 'deploy-production' }, gh, cache, now: NOW });
+  assert.deepEqual(d, { at: ago(8), url: 'u3', sha: 'c3' });
+  assert.ok(!calls.some((c) => c.includes('runs/2/jobs')), 'a PR run is never read');
+  // Completed runs' jobs and comparisons are kept: a second look much later reads only the run list.
+  calls.length = 0;
+  await githubDeploy({ repo: 'o/r', base: 'main', fromSha: 'tagsha', since: ago(60), stage: { deployJob: 'deploy-production' }, gh, cache, now: NOW + 3600_000 });
+  assert.deepEqual(calls.map((c) => c.split(' ')[1].replace(/\?.*/, '')), ['repos/o/r/actions/runs']);
+  // A deploy of an older commit (not containing the change) does not count.
+  const old = fakeGh({ runs: [{ id: 1, sha: 'c1', event: 'push', name: 'x', createdAt: ago(5) }], jobs: { 1: [{ name: 'deploy-production', conclusion: 'success', at: ago(4), url: 'u' }] }, contains: () => false });
+  assert.equal(await githubDeploy({ repo: 'o/r', base: 'main', fromSha: 'new', since: ago(60), stage: { deployJob: 'deploy-production' }, gh: old.gh, cache: makeReleaseCache(), now: NOW }), null);
+});
+
+test('townReleases: GitHub shows a stage deployed that issue-miner never checked (no watch); overdue checks flag the release', async () => {
+  const lifecycle = {
+    'ENG-1': { state: 'release-waiting', prUrl: 'https://github.com/o/r/pull/11', release: { repo: 'o/r', base: 'main', stage: 'staging', phase: 'monitor', mergeSha: 'm1', mergedAt: ago(180), tag: 'v1.0.0', nextCheckAt: ago(150), checks: [{}] }, history: [{ at: ago(170) }] },
+    'ENG-2': { state: 'release-waiting', prUrl: 'https://github.com/o/r/pull/12', release: { repo: 'o/r', base: 'main', stage: 'production', phase: 'monitor', mergeSha: 'm2', mergedAt: ago(30), tag: 'v1.1.0', nextCheckAt: ago(-20) }, history: [{ at: ago(20) }] },
+  };
+  const stagesCfg = { release: { stages: [{ name: 'staging', trigger: 'merge', deployJob: 'deploy-staging' }, { name: 'production', trigger: 'release', deployJob: 'deploy-production' }] } };
+  const { gh } = fakeGh({
+    releases: [
+      { tag_name: 'v1.0.0', name: 'v1.0.0', html_url: 'r1', published_at: ago(175), body: '* a ([#11](x)) ([a](y))' },
+      { tag_name: 'v1.1.0', name: 'v1.1.0', html_url: 'r2', published_at: ago(25), body: '* b ([#12](x)) ([b](y))' },
+    ],
+    runs: [
+      { id: 1, sha: 'c1', event: 'push', name: 'ci', createdAt: ago(178) },
+      { id: 2, sha: 'c2', event: 'workflow_dispatch', name: 'ci', createdAt: ago(170) },
+    ],
+    jobs: { 1: [{ name: 'deploy-staging', conclusion: 'success', at: ago(176), url: 's1' }], 2: [{ name: 'deploy-production', conclusion: 'success', at: ago(168), url: 'p1' }] },
+    // c2 (the production deploy 3 h ago) contains v1.0.0, not v1.1.0.
+    contains: (from, to) => !(from === 'sha-of-v1.1.0' && to === 'c2') && !(from === 'm2'),
+  });
+  const { releases } = await townReleases({ lifecycle, cfg: stagesCfg, now: NOW, gh });
+  const by = Object.fromEntries(releases.map((g) => [g.tag, g]));
+  // v1.0.0: issue-miner stopped at staging check 1, GitHub shows it in production.
+  assert.deepEqual(by['v1.0.0'].stages.map((s) => [s.name, s.status, s.deployed?.url ?? null]), [['staging', 'watching', 's1'], ['production', 'deployed', 'p1']]);
+  assert.deepEqual(by['v1.0.0'].unwatched, { since: ago(150), issues: ['ENG-1'] });
+  assert.deepEqual(by['v1.0.0'].pollable, ['ENG-1']);
+  // v1.1.0: its check is not due yet, and nothing has deployed it to production.
+  assert.equal(by['v1.1.0'].unwatched, null);
+  assert.equal(by['v1.1.0'].stages[1].deployed, null);
 });

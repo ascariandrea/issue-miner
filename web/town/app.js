@@ -463,7 +463,7 @@
     wallText(mid, y + 0.01, z1 - 4, 'RELEASES', 8, '#cfe3d9', 'pixel', '700');
     const list = RELEASES ?? [];
     if (!list.length) { wallText(mid, y + 0.01, (z0 + z1) / 2 - 2, RELEASES ? 'all quiet' : '…', 7, '#9fb8ad', 'mono'); return; }
-    const LIGHT = { done: '#46d17f', deploying: '#ffb347', watching: '#ffb347', waiting: '#7aa0ff', failed: '#ff5d5d', todo: '#2a3631' };
+    const LIGHT = { done: '#46d17f', deploying: '#ffb347', watching: '#ffb347', deployed: '#3ec1d3', waiting: '#7aa0ff', failed: '#ff5d5d', todo: '#2a3631' };
     const blink = reduced ? 1 : 0.55 + 0.45 * Math.sin(now() * 4);
     list.slice(0, 3).forEach((g, i) => {
       const z = z1 - 11 - i * 7;
@@ -475,6 +475,8 @@
         wallN(lx, lx + 0.13, y + 0.012, z - 1.6, z + 1.6, LIGHT[s.status] ?? LIGHT.todo);
         ctx.globalAlpha = 1;
       });
+      // Nobody is watching this release: a red "!" beside its name.
+      if (g.unwatched) { ctx.globalAlpha = blink; wallText(x0 + 0.12, y + 0.01, z, '!', 7, '#ff5d5d', 'pixel', '700'); ctx.globalAlpha = 1; }
     });
     if (list.length > 3) wallText(mid, y + 0.01, z0 + 2.5, `+${list.length - 3} more`, 6, '#9fb8ad', 'mono');
   }
@@ -1275,16 +1277,25 @@
     renderReleases();
     if (popFor?.kind === 'room' && popFor.room.key === 'launch') refreshPop();
   }
-  const STAGE_MARK = { done: '✓', deploying: '…', watching: '👁', waiting: '⏳', failed: '✗', todo: '' };
-  const relStatus = { failed: 'failed', deploying: 'deploying', watching: 'watching', waiting: 'waiting for the release', todo: 'queued', shipped: 'shipped' };
+  const STAGE_MARK = { done: '✓', deploying: '…', watching: '👁', deployed: '↑', waiting: '⏳', failed: '✗', todo: '' };
+  const relStatus = { failed: 'failed', deploying: 'deploying', watching: 'watching', deployed: 'deployed, not checked', waiting: 'waiting for the release', todo: 'queued', shipped: 'shipped' };
+  const STAGE_SAYS = { done: 'deployed and checked', deploying: 'deploying', watching: 'deployed, issue-miner checking it', deployed: 'deployed (GitHub), issue-miner has not checked it', waiting: 'waiting for the release', failed: 'failed', todo: 'not yet' };
+  const ago = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `${m} min` : m < 1440 ? `${(m / 60).toFixed(m < 600 ? 1 : 0)} h` : `${Math.round(m / 1440)} d`; };
+  const stageChip = (s) => {
+    const tip = `${s.name}: ${STAGE_SAYS[s.status] ?? s.status}${s.deployed ? ` · deployed ${hhmm(Date.parse(s.deployed.at))}` : ''}`;
+    const inner = `${esc(s.name)} ${STAGE_MARK[s.status] ?? ''}${s.deployed && s.status !== 'done' ? ` <span class="rwhen">${hhmm(Date.parse(s.deployed.at))}</span>` : ''}`;
+    return s.deployed?.url ? `<a class="rstage ${s.status}" href="${esc(s.deployed.url)}" target="_blank" rel="noopener" title="${esc(tip)}">${inner}</a>` : `<span class="rstage ${s.status}" title="${esc(tip)}">${inner}</span>`;
+  };
   function releaseHtml(g, open = 6) {
     const pr = (p) => `<li class="${p.issue ? 'ours' : ''}"><a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>${p.issue ? `<button type="button" class="linkish" data-jump="${esc(p.issue)}">${esc(p.issue)}</button>` : ''}<span class="pt" title="${esc(p.title)}">${esc(p.issue ? (TITLES[p.issue] ?? p.title) : p.title)}</span></li>`;
     const prs = [...g.prs].sort((a, b) => Boolean(b.issue) - Boolean(a.issue));
     const head = prs.slice(0, open), rest = prs.slice(open);
     return `<li class="rel"><div class="rhead">${g.url ? `<a class="rtag" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.tag ?? g.title)}</a>` : `<span class="rtag">${esc(g.title)}</span>`}
         <span class="rrepo">${esc(g.repo)}${g.kind === 'next' ? ' · not cut yet' : ''}</span>
-        <span class="chip" style="--chip:var(--r-launch)">${esc(relStatus[g.status] ?? g.status)}</span></div>
-      <div class="rstages">${g.stages.map((s, i) => `${i ? '<span aria-hidden="true">→</span>' : ''}<span class="rstage ${s.status}" title="${esc(s.name)}: ${esc(s.status)}">${esc(s.name)} ${STAGE_MARK[s.status] ?? ''}</span>`).join('')}</div>
+        <span class="chip${g.unwatched ? ' need' : ''}" style="--chip:var(--r-launch)">${g.unwatched ? 'not watched' : esc(relStatus[g.status] ?? g.status)}</span></div>
+      <div class="rstages">${g.stages.map((s, i) => `${i ? '<span aria-hidden="true">→</span>' : ''}${stageChip(s)}`).join('')}</div>
+      ${g.unwatched ? `<p class="runwatched">Not watched: ${g.unwatched.issues.map(esc).join(', ')} ${g.unwatched.issues.length === 1 ? 'has' : 'have'} a release check overdue by ${ago(g.unwatched.since)}. No watch follows ${g.unwatched.issues.length === 1 ? 'it' : 'them'}.</p>` : ''}
+      ${TOKEN && g.pollable?.length ? `<div class="acts"><button type="button" class="act${g.unwatched ? ' primary' : ''}" data-relpoll="${esc(g.pollable.join(' '))}" title="issue-miner release-poll ${esc(g.pollable.join(' '))}: look for the deploys now and run a check that is due">Poll now</button></div>` : ''}
       <ul class="rprs">${head.map(pr).join('')}</ul>
       ${rest.length ? `<details><summary>${rest.length} more PR${rest.length === 1 ? '' : 's'}</summary><ul class="rprs">${rest.map(pr).join('')}</ul></details>` : ''}</li>`;
   }
@@ -1292,6 +1303,14 @@
     const el = $('rellist'); if (!el) return;
     el.innerHTML = RELEASES == null ? '<li class="empty">Loading…</li>' : RELEASES.length ? RELEASES.map((g) => releaseHtml(g)).join('') : '<li class="empty">No release in flight.</li>';
   }
+  // Poll now: release-poll for each issue of the release, then read the pad again (the server
+  // answers with its last copy while it refreshes, hence the second read).
+  document.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-relpoll]'); if (!b || b.disabled) return;
+    ev.stopPropagation(); b.disabled = true; b.textContent = 'Polling…';
+    for (const id of b.dataset.relpoll.split(' ')) await postAction(id, 'release-poll');
+    await loadReleases(); setTimeout(loadReleases, 25_000);
+  });
   loadReleases();
   setInterval(loadReleases, 60_000);
   setInterval(renderSummary, 1000); // countdowns
