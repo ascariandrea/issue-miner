@@ -198,8 +198,20 @@
         const d = tg[id].desk;
         const seat = d ? { x: d.x + 1.5, y: d.y + 0.95, room: tg[id].room, seat: true } : { x: tg[id].x + 0.8, y: tg[id].y - 0.2, room: tg[id].room };
         if (!ag) {
-          const lounge = doorIn(ROOM.lounge), carry = sp.path.length > 0 && !carrier(id);
-          ag = { kind: 'agent', id, agent: s.session.agent, at: s.session.at, x: carry ? sp.x : lounge.x, y: carry ? sp.y : lounge.y, path: [], phase: Math.random() * 6, carrying: carry ? id : null };
+          // A new session on the issue (the next stage, a hand-off): the same agent, if it is still
+          // around (seated, or on its way back to the lounge, maybe with the card), goes on with it:
+          // one sprite, re-keyed, not a second one from the lounge.
+          const prevs = [...sprites].filter(([k, a]) => a.kind === 'agent' && a.id === id && k !== key && !live.has(k));
+          const same = prevs.filter(([, a]) => a.agent === s.session.agent).sort(([a], [b]) => a.startsWith('ret:') - b.startsWith('ret:'))[0];
+          if (same) {
+            sprites.delete(same[0]);
+            ag = same[1]; ag.at = s.session.at; ag.leaving = false;
+            if (!ag.carrying && sp.path.length && !carrier(id)) { ag.carrying = id; ag.path = []; }
+          } else {
+            // Another agent takes over: it walks in from the lounge, and the one before carries the card over.
+            const lounge = doorIn(ROOM.lounge), carry = !prevs.length && sp.path.length > 0 && !carrier(id);
+            ag = { kind: 'agent', id, agent: s.session.agent, at: s.session.at, x: carry ? sp.x : lounge.x, y: carry ? sp.y : lounge.y, path: [], phase: Math.random() * 6, carrying: carry ? id : null };
+          }
           sprites.set(key, ag);
         }
         setGoal(ag, seat);
