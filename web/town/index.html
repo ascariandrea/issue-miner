@@ -60,14 +60,37 @@ body { margin: 0; font-size: 14px; }
 .badge.off { color: var(--warn); border-color: var(--warn); }
 .title { color: var(--muted); font-size: 0.82rem; margin: -4px 0 8px; }
 body { background: var(--bg); color: var(--fg); font-family: var(--body); line-height: 1.45; }
-.app { max-width: 1320px; margin: 0 auto; padding-block: 20px 32px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 16px; }
+.app { max-width: 1600px; margin: 0 auto; padding-block: 20px 32px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 16px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
 h1 { font-family: var(--display); font-weight: 700; font-size: clamp(1.7rem, 3.2vw, 2.4rem); letter-spacing: 0.02em; margin: 0; }
 header p { margin: 0; color: var(--muted); max-width: 62ch; }
 .badge { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; border: 1px solid var(--line); padding: 2px 8px; border-radius: 99px; color: var(--muted); }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; align-items: start; }
-@media (max-width: 920px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+/* Layout: the office and what happened under it on the left; on the right one sticky side panel that
+   scrolls on its own (what needs you, the selected issue, the issue list), next to the map you click.
+   On a narrow screen one column: needs you, the office, the selected issue, the list, the rest. */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
+.center { min-width: 0; display: grid; gap: 14px; }
+.side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; overscroll-behavior: contain; display: grid; gap: 14px; align-content: start; min-width: 0; scrollbar-gutter: stable; padding-right: 2px; }
+.board { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.board > .col { display: grid; gap: 14px; min-width: 0; }
+@media (max-width: 1180px) { .layout { grid-template-columns: minmax(0, 1fr) 340px; } }
+@media (max-width: 980px) {
+  .layout { display: flex; flex-direction: column; }
+  .side { display: contents; }
+  .center { display: contents; }
+  #needs { order: 0; } .stage { order: 1; } #detail { order: 2; } #steer { order: 3; } #issuescard { order: 4; } .board { order: 5; }
+}
+@media (max-width: 720px) { .board { grid-template-columns: minmax(0, 1fr); } }
 .stage { min-width: 0; display: grid; gap: 10px; }
+.help { font-size: 0.84rem; color: var(--muted); margin-top: 8px; }
+.help summary { cursor: pointer; color: var(--fg); font-weight: 500; }
+.help summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.help p { margin: 6px 0 0; }
+.ended { margin-top: 6px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.ended summary { cursor: pointer; font-size: 0.82rem; color: var(--muted); padding: 4px 6px; }
+.ended ul { margin-top: 2px; }
+.ended .issue { opacity: 0.75; }
+.count { font: 500 0.72rem var(--mono); color: var(--muted); margin-left: 6px; letter-spacing: 0; text-transform: none; }
 
 .viewport { position: relative; min-width: 0; }
 .tip { position: absolute; z-index: 2; max-width: 220px; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 0.8rem; box-shadow: 0 6px 18px rgba(0,0,0,0.18); }
@@ -232,6 +255,7 @@ button.kpi:hover { border-color: var(--accent); }
       <span class="k-sub" id="u-note"></span></div>
   </section>
   <main class="layout">
+    <div class="center">
     <section class="stage" aria-label="Office">
       <div class="viewport">
       <canvas id="town" role="img" aria-label="Isometric office: rooms for each stage, issues and agents moving between them. The panel lists the same information as text."></canvas>
@@ -260,19 +284,25 @@ button.kpi:hover { border-color: var(--accent); }
         </label>
         <div class="scrubwrap"><span id="start">--:--</span><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Replay time"><span id="end">--:--</span></div>
       </div>
-      <div class="under">
-        <section class="card"><div class="cardhead"><h2>By stage</h2><div class="seg" role="group" aria-label="Period"><button type="button" data-period="today" aria-pressed="true">Today</button><button type="button" data-period="week" aria-pressed="false">7 days</button></div></div>
+    </section>
+    <div class="board">
+      <div class="col">
+      <section class="card" id="releases"><h2>Releases<span class="count" id="relcount"></span></h2><ul id="rellist"><li class="empty">Loading…</li></ul>
+        <details class="help"><summary>About releases</summary><p>What ships with each live release: every PR in it, issue-miner's own highlighted. Stages: ✓ deployed and checked, ◉ being checked, ↑ deployed (seen on GitHub Actions) but not checked yet, ○ waiting for the release, ✗ failed. Refreshed every minute.</p></details></section>
+
+      </div>
+      <div class="col">
+      <section class="card"><h2>Just happened</h2><ol id="ticker"></ol></section>
+      <section class="card"><div class="cardhead"><h2>By stage</h2><div class="seg" role="group" aria-label="Period"><button type="button" data-period="today" aria-pressed="true">Today</button><button type="button" data-period="week" aria-pressed="false">7 days</button></div></div>
           <table class="stages" id="stages"><thead><tr><th>Stage</th><th>Sessions</th><th>Spend</th><th>Median time</th></tr></thead><tbody></tbody></table>
           <p class="how" id="stagenote"></p></section>
-        <section class="card"><h2>Agents</h2><ul id="legend"></ul>
-          <p class="how">Issues are parcels: agents carry them from room to room and work on them at the desks. Hover any parcel, agent or room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></section>
+      <section class="card"><h2>Agents</h2><ul id="legend"></ul>
+          <details class="help"><summary>How to read the town</summary><p>Issues are parcels: agents carry them from room to room and work on them at the desks. Hover any parcel, agent or room for a hint; click it for details and actions (retry, pause, approve, re-run QA, open the PR, read the log). Zoom in and drag to look around, or turn on Follow. The ring over a busy desk shows how long that session has run.</p></details></section>
       </div>
-    </section>
-    <aside class="panel">
+    </div>
+    </div>
+    <aside class="side" aria-label="Needs you and the selected issue">
       <section class="card" id="needs"><h2>Needs you</h2><ul id="needlist"></ul></section>
-      <section class="card" id="releases"><h2>Releases</h2><ul id="rellist"><li class="empty">Loading…</li></ul>
-        <p class="how">What ships with each live release: every PR in it, issue-miner's own highlighted. Stages: ✓ deployed and checked, 👁 being checked, ↑ deployed (seen on GitHub Actions) but not checked yet. Refreshed every minute.</p></section>
-      <section class="card"><h2>Issues</h2><ul id="issues"></ul></section>
       <section class="card" id="detail" aria-live="polite"></section>
       <section class="card" id="steer" hidden>
         <h2>Steer <span id="steer-id"></span></h2>
@@ -292,7 +322,7 @@ button.kpi:hover { border-color: var(--accent); }
         </div>
         <ol class="notes" id="steer-notes"></ol>
       </section>
-      <section class="card"><h2>Just happened</h2><ol id="ticker"></ol></section>
+      <section class="card" id="issuescard"><h2>Issues<span class="count" id="issuecount"></span></h2><ul id="issues"></ul></section>
     </aside>
   </main>
 </div>
