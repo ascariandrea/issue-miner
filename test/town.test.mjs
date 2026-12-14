@@ -199,3 +199,20 @@ test('townSummary: needs-you, in flight, PRs, slots and the usage gate (a break 
   assert.equal(calm.gate, null);
   assert.equal(calm.week.merged, 1);
 });
+
+test('/api/releases: the release pad from the lifecycle and GitHub (gh injected)', async () => {
+  const path = join(state, 'ev-rel.jsonl');
+  writeFileSync(path, '');
+  const lifecycle = { 'ENG-7': { state: 'release-waiting', prUrl: 'https://github.com/o/r/pull/7', release: { repo: 'o/r', stage: 'staging', phase: 'monitor', tag: 'v1.0.0' }, history: [{ at: new Date().toISOString() }] } };
+  const releasesGh = async (args) => (args[0] === 'api' ? [{ tag_name: 'v1.0.0', name: 'v1.0.0', html_url: 'u', published_at: null, body: '* x ([#7](a)) ([b](c))\n* y ([#8](a)) ([b](c))' }] : []);
+  const summaryCfg = { release: { stages: [{ name: 'staging' }, { name: 'production' }] } };
+  const server = await startTownServer({ port: 0, path, lifecycle, summaryCfg, releasesGh });
+  try {
+    const r = await (await fetch(`http://127.0.0.1:${server.address().port}/api/releases`)).json();
+    assert.equal(r.releases.length, 1);
+    assert.deepEqual(r.releases[0].prs.map((p) => [p.number, p.issue ?? null]), [[7, 'ENG-7'], [8, null]]);
+    assert.deepEqual(r.releases[0].stages.map((s) => s.status), ['watching', 'todo']);
+  } finally {
+    await new Promise((res) => server.close(res));
+  }
+});
