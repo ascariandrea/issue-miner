@@ -728,6 +728,21 @@ test('a person as the participant: an attention line at once (task link, latest 
   assert.ok(lines.some((l) => /no longer waits on a person/.test(l)));
 });
 
+test('a person answered and handed the task back to an agent: Paperclip still names the person as participant, but nobody waits on a person', async () => {
+  const { work } = repo();
+  // The stage's participant stays the person, the task is in_progress with the coder.
+  const back = { status: 'in_progress', assigneeAgentId: 'fse-id', executionState: { status: 'changes_requested', currentStageType: 'review', currentParticipant: { type: 'user', userId: 'u1' } } };
+  const fake = fakePaperclip([back, back, back, { status: 'done', executionState: { status: 'completed' } }]);
+  await pc.startPaperclipStage({ cfg, profile, cwd: work, prompt: 'Linear issue ENG-131: x\ncode it', reviewPrompt: 'review it', identifier: 'ENG-131', run: 'r1', stage: 'coding' });
+  const lines = [];
+  assert.equal(await pc.waitPaperclipStage({ cfg, identifier: 'ENG-131', run: 'r1', ...quiet, log: (m) => lines.push(m) }), 0);
+  assert.ok(!lines.some((l) => /is waiting on you in Paperclip/.test(l)), lines.join('\n'));
+  const ev = readFileSync(join(state, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.id === 'ENG-131');
+  assert.ok(!ev.some((e) => e.type === 'attention'));
+  assert.ok(!ev.some((e) => e.handoff === 'person'));
+  assert.ok(fake.calls.length > 0);
+});
+
 test('transient Paperclip errors (502/503/504/530, network) are retried with backoff, one log line per outage; a 4xx fails at once', async () => {
   const s = { url: 'https://pc.test', apiKey: 'k', retryForMs: 300_000 };
   const lines = [];
