@@ -167,6 +167,30 @@ test('a monitoring check held past its window (usage gate, no watch) is skipped;
   for (const x of [t, again]) rmSync(x.root, { recursive: true, force: true });
 });
 
+test('release-check on a released issue whose production checks were skipped: one check runs now and settles it', async () => {
+  const t = await mergedAndTracked();
+  await pollToCheck(t, 'staging', 1, 'staging check 1');
+  poll(t);
+  await at(t, 'release-waiting', 'production', 'production stage');
+  t.env.FAKE_RELEASED = '1';
+  await pollToCheck(t, 'production', 1, 'production check 1');
+  poll(t);
+  await at(t, 'released', null, 'released');
+  // As if production had been caught up hours late: its checks skipped.
+  const file = join(t.state, 'lifecycle.json');
+  const all = JSON.parse(readFileSync(file, 'utf8'));
+  const last = all['ENG-1'].release.history.at(-1);
+  Object.assign(last, { checks: [], checksSkipped: true });
+  last.deploy.finishedAt = new Date(Date.now() - 5 * 3600_000).toISOString();
+  writeFileSync(file, JSON.stringify(all, null, 2));
+  t.cli('release-check', 'ENG-1');
+  const lc = await at(t, 'released', null, 'released again after the check');
+  assert.deepEqual(lc.release.history.map((h) => [h.stage, h.checks.length, h.checksSkipped ?? false]), [['staging', 2, false], ['production', 1, false]], 'one check by hand past the window settles the stage');
+  assert.equal(lc.release.manualCheck, undefined);
+  assert.match(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /production check asked by hand, after the release \(its checks had been skipped\)/);
+  removeRoot(t.root);
+});
+
 test('a regression after the production deploy stops it; release-fix drafts a revert PR in a fresh worktree', async () => {
   const t = await mergedAndTracked({ FAKE_RELEASE_VERDICT: 'regression@production' });
   t.env.FAKE_RELEASED = '1';
