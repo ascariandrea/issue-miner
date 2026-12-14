@@ -552,3 +552,29 @@ test('QA briefing "blocked": a precondition the test env lacks stops QA before a
   assert.ok(!existsSync(join(t.root, 'gh-ready')), 'the PR stays a draft');
   removeRoot(t.root);
 });
+
+test('coding that changes nothing goes on hold (no review, no PR); back to coding makes its removed worktree again', async () => {
+  const t = setup({ triage: 'implement', extraEnv: { FAKE_CODING_NOTHING: '1' } });
+  t.cli('start');
+  const held = await waitFor(() => {
+    const cur = t.lifecycle();
+    return cur.state === 'on-hold' && !existsSync(join(t.state, 'active', 'ENG-1.json')) ? cur : null;
+  }, 60_000, 'on-hold');
+  assert.deepEqual(held.history.map((h) => h.state).slice(0, 3), ['triaging', 'coding', 'on-hold']);
+  assert.match(held.attention, /coding changed nothing .*The agent said: Blocked: the config this needs is not ported yet/);
+  assert.ok(!t.stagesSeen().some((s) => /REVIEW|OPENING/.test(s)), 'no review or PR session');
+  // On hold, cleanup removes the worktree but the entry keeps its paths (as before a rename).
+  await waitFor(() => (existsSync(held.worktreePath) ? null : true), 10_000, 'worktree removed');
+  assert.ok(t.lifecycle().workdirRel, 'the entry still names the worktree');
+
+  // Back to coding, now with a change: the worktree is made again, not the project checkout used.
+  t.env.FAKE_CODING_NOTHING = '';
+  t.cli('advance', 'ENG-1', 'coding');
+  t.cli('start', 'ENG-1');
+  await waitFor(() => (t.lifecycle().history.some((h, i) => i > 2 && h.state === 'reviewing') ? true : null), 60_000, 'reviewing after the retry');
+  assert.ok(existsSync(held.worktreePath), 'worktree made again');
+  assert.match(readFileSync(join(t.state, 'events.jsonl'), 'utf8'), /worktree missing \(.*\) — making it again/);
+  const projectLog = spawnSync('git', ['-C', t.demo, 'log', '--oneline', 'main'], { encoding: 'utf8' }).stdout;
+  assert.doesNotMatch(projectLog, /the change/, 'nothing committed on the project checkout');
+  try { removeRoot(t.root); } catch { /* sessions may still write */ }
+});

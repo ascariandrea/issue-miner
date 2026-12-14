@@ -67,7 +67,7 @@ test('a blocked issue stacks on its blocker\'s QA-checked PR, follows its branch
   lc2 = lcOf('ENG-2');
   assert.equal(lc2.stackOn[0].merged, true);
   const own = sh(t.root, 'git', ['--git-dir', origin, 'log', '--format=%s', 'refs/heads/main..refs/heads/feature/eng-2']).split('\n');
-  assert.deepEqual(own, ['feat: stacked'], 'only ENG-2\'s own commit on top of main');
+  assert.deepEqual(own, ['feat: stacked', 'feat: the change'], 'only ENG-2\'s own commits on top of main');
   assert.match(readFileSync(join(t.root, 'gh-edit'), 'utf8'), /pr edit https:\/\/github\.com\/acme\/demo\/pull\/2 --base main/);
   assert.ok(existsSync(join(t.root, 'pr-2-base')));
   removeRoot(t.root);

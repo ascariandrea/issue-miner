@@ -118,10 +118,16 @@ test('a coding round: one task with the review policy, both roles in its descrip
   const patches = fake.calls.filter((c) => c.method === 'PATCH');
   assert.ok('executionPolicy' in patches[0].body && !('assigneeAgentId' in patches[0].body));
 
+  // The working dir's HEAD moves off the pushed head (a local commit, as a workspace restore
+  // onto another branch would): the approval still names origin's head, the one reviewed.
+  writeFileSync(join(work, 'local-only.txt'), 'x');
+  sh(work, 'add', '.'); sh(work, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'local only');
+  assert.notEqual(sh(work, 'rev-parse', 'HEAD'), head);
   const rc = await pc.waitPaperclipStage({ cfg, identifier: 'ENG-1', run: 'r1', ...quiet });
   assert.equal(rc, 0);
   const saved = pc.readIssueTask('ENG-1');
   assert.deepEqual([saved.taskId, saved.reviewedHead, saved.rounds], ['t1', head, 1]);
+  sh(work, 'reset', '-q', '--hard', head);
 
   // The next round (e.g. a QA fix) reopens the same task and goes through review again.
   task.status = 'done';

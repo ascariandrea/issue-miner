@@ -93,6 +93,8 @@ echo "$stage" >> "${stages}"
   echo '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your 5-hour limit · resets 12:20pm (Europe/Rome)"}'; exit 1 ;; esac
 # FAKE_AGENT_ORPHAN_ON: that stage ends cleanly but its wrapper dies first (on-exit never runs).
 [ -n "$FAKE_AGENT_ORPHAN_ON" ] && case "$stage" in *"$FAKE_AGENT_ORPHAN_ON"*)
+  # A coding session still leaves its change behind (on-exit, replayed later, wants a commit).
+  case "$stage" in *"STAGE: CODING"*) echo "// orphan" >> api/index.js; git add api/index.js; git -c user.email=t@t -c user.name=t commit -qm "feat: the change" >/dev/null 2>&1 ;; esac
   kill -9 $PPID 2>/dev/null; echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'; exit 0 ;; esac
 printf '%s\n' "$p" > "${root}/last-prompt.txt"
 printf '%s\n=====\n' "$p" >> "${root}/all-prompts.txt"
@@ -109,8 +111,14 @@ case "$p" in
       git -c user.email=t@t -c user.name=t -c core.editor=true rebase --continue >/dev/null 2>&1
     fi ;;
   *"STAGE: CODING"*)
-    # FAKE_CODING_FILE: the coding session commits this file (e.g. a test-only change).
-    if [ -n "$FAKE_CODING_FILE" ]; then mkdir -p "$(dirname "$FAKE_CODING_FILE")"; echo "// $(date +%s%N)" >> "$FAKE_CODING_FILE"; git add "$FAKE_CODING_FILE"; git -c user.email=t@t -c user.name=t commit -qm "test: coverage" >/dev/null 2>&1; fi ;;
+    # The coding session commits a change to api/index.js; FAKE_CODING_FILE: this file instead
+    # (e.g. a test-only change); FAKE_CODING_NOTHING: it changes nothing and says why.
+    if [ -n "$FAKE_CODING_NOTHING" ]; then
+      echo '{"type":"result","subtype":"success","is_error":false,"result":"Blocked: the config this needs is not ported yet. Nothing to change."}'
+      exit 0
+    fi
+    f="\${FAKE_CODING_FILE:-api/index.js}"
+    mkdir -p "$(dirname "$f")"; echo "// $(date +%s%N)" >> "$f"; git add "$f"; git -c user.email=t@t -c user.name=t commit -qm "feat: the change" >/dev/null 2>&1 ;;
   *"STAGE: QA FIX"*)
     # Like a real fix session: commit the fix and push it (the PR head moves).
     echo "// qa fix $(date +%s%N)" >> api/index.js 2>/dev/null || echo "// qa fix" >> index.js
