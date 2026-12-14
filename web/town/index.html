@@ -198,6 +198,10 @@ button.kpi:hover { border-color: var(--accent); }
 .rel .rstage.done { background: var(--ok); color: var(--bg); border-color: transparent; }
 .rel .rstage.deploying, .rel .rstage.watching { background: var(--warn); color: var(--bg); border-color: transparent; }
 .rel .rstage.waiting { border-style: dashed; color: var(--fg); }
+.rel .rstage.deployed { background: color-mix(in srgb, var(--ok) 30%, transparent); border-color: var(--ok); color: var(--fg); }
+.rel a.rstage { text-decoration: none; }
+.rel .rwhen { opacity: 0.8; }
+.rel .runwatched { color: var(--warn); font-size: 0.8rem; margin: 4px 0; }
 .rel .rstage.failed { background: var(--bad); color: var(--bg); border-color: transparent; }
 .rel .rprs { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
 .rel .rprs li { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
@@ -267,7 +271,7 @@ button.kpi:hover { border-color: var(--accent); }
     <aside class="panel">
       <section class="card" id="needs"><h2>Needs you</h2><ul id="needlist"></ul></section>
       <section class="card" id="releases"><h2>Releases</h2><ul id="rellist"><li class="empty">Loading…</li></ul>
-        <p class="how">What ships with each live release: every PR in it, issue-miner's own highlighted. Refreshed every minute.</p></section>
+        <p class="how">What ships with each live release: every PR in it, issue-miner's own highlighted. Stages: ✓ deployed and checked, 👁 being checked, ↑ deployed (seen on GitHub Actions) but not checked yet. Refreshed every minute.</p></section>
       <section class="card"><h2>Issues</h2><ul id="issues"></ul></section>
       <section class="card" id="detail" aria-live="polite"></section>
       <section class="card" id="steer" hidden>

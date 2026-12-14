@@ -130,6 +130,8 @@ test('actions: only from our page (token + origin + host), only listed commands,
     assert.deepEqual(ran, [['advance', 'ENG-9', 'qa-briefing']]);
     assert.equal((await (await post({ id: 'ENG-9', action: 'mark-released' })).json()).command, 'issue-miner advance ENG-9 released');
     ran.pop();
+    assert.equal((await (await post({ id: 'ENG-9', action: 'release-poll' })).json()).command, 'issue-miner release-poll ENG-9');
+    ran.pop();
 
     // Steering: the note is one argument after --then, whatever it says; states are checked.
     ran.length = 0;
