@@ -13,6 +13,19 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // Only the page the town server serves carries a token; elsewhere (e.g. a static copy) no buttons.
   const TOKEN = document.querySelector('meta[name="town-token"]')?.content ?? null;
+  // The token changes when the town restarts: a page loaded before that would be refused.
+  // On a refusal, take the new one from the page the server serves now and try once more.
+  let token = TOKEN;
+  async function sendAction(payload) {
+    const send = () => fetch('api/action', { method: 'POST', headers: { 'content-type': 'application/json', 'x-town-token': token }, body: JSON.stringify(payload) });
+    let r = await send();
+    if (r.status === 403) {
+      const page = await fetch('./', { cache: 'no-store' }).then((x) => x.text()).catch(() => '');
+      const fresh = page.match(/name="town-token" content="([a-f0-9]+)"/)?.[1];
+      if (fresh && fresh !== token) { token = fresh; r = await send(); }
+    }
+    return r;
+  }
   const details = new Map(); // id -> /api/issue answer (null: none)
   let SUMMARY = null; // /api/summary: usage, slots, needs-you, today / 7 days
   // The plan's usage limit is reached (launches on hold): free agents take a break.
@@ -1083,14 +1096,17 @@
       return;
     }
     button.disabled = true; button.textContent = 'Working…';
+    let ok = false;
     try {
-      const r = await fetch('api/action', { method: 'POST', headers: { 'content-type': 'application/json', 'x-town-token': TOKEN }, body: JSON.stringify({ id, action }) });
+      const r = await sendAction({ id, action });
       const body = await r.json().catch(() => ({}));
       const last = String(body.out ?? body.error ?? '').split('\n').filter(Boolean).pop() ?? '';
       toast(`${body.command ?? action}: ${body.ok ? 'done' : 'failed'}${last ? ` · ${last}` : ''}`, body.ok ? 'good' : 'bad');
+      ok = Boolean(body.ok);
     } catch (err) { toast(`${action} failed: ${err.message}`, 'bad'); }
     await loadDetails(id);
-    if (action === 'sync') syncFromRecord(id);
+    // Only after a sync that ran: a refused one checked nothing.
+    if (action === 'sync' && ok) syncFromRecord(id);
     renderPanel(true); if (popFor?.id === id) refreshPop();
   }
   // After Sync: when the town's picture of an issue differs from its record (stage, "!", a
@@ -1162,7 +1178,7 @@
   }
   async function postAction(id, action, extra = {}) {
     try {
-      const r = await fetch('api/action', { method: 'POST', headers: { 'content-type': 'application/json', 'x-town-token': TOKEN }, body: JSON.stringify({ id, action, ...extra }) });
+      const r = await sendAction({ id, action, ...extra });
       const body = await r.json().catch(() => ({}));
       const last = String(body.out ?? body.error ?? '').split('\n').filter(Boolean).pop() ?? '';
       toast(`${action}: ${body.ok ? 'done' : 'failed'}${last ? ` · ${last}` : ''}`, body.ok ? 'good' : 'bad');
