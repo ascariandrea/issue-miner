@@ -250,3 +250,35 @@ test('townData: a stage changed without an event ends the replay with a sync to 
   assert.deepEqual(syncs.map((e) => [e.id, e.to, e.attn, e.t]), [['ENG-1', 'merged', 'checks red', new Date(now).toISOString()]]);
   assert.equal(foldTown([...d.seed, ...d.events])['ENG-1'].state, 'merged');
 });
+
+test('publicHosts: the town answers under its public name (and accepts actions from that origin); other hosts and origins are refused', async () => {
+  const { request } = await import('node:http');
+  const path = join(state, 'ev-pub.jsonl');
+  writeFileSync(path, '');
+  const ran = [];
+  const run = async (args) => { ran.push(args); return { code: 0, out: 'ok' }; };
+  const server = await startTownServer({ port: 0, path, lifecycle: { 'ENG-9': { state: 'pr-open' } }, run, publicHosts: ['town.example.test'] });
+  const port = server.address().port;
+  const call = (method, p, headers, body) => new Promise((done, fail) => {
+    const req = request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => done({ status: res.statusCode, body: d })); });
+    req.on('error', fail); req.end(body);
+  });
+  try {
+    const page = await call('GET', '/', { host: 'town.example.test' });
+    assert.equal(page.status, 200);
+    const token = page.body.match(/name="town-token" content="([0-9a-f]+)"/)[1];
+    assert.equal((await call('GET', '/', { host: 'evil.example.test' })).status, 421);
+    const act = (origin) => call('POST', '/api/action', { host: 'town.example.test', origin, 'x-town-token': token, 'content-type': 'application/json' }, JSON.stringify({ id: 'ENG-9', action: 'pause' }));
+    assert.equal((await act('https://evil.example.test')).status, 403);
+    assert.equal((await act('https://town.example.test')).status, 200);
+    assert.deepEqual(ran, [['pause', 'ENG-9']]);
+  } finally { server.close(); }
+});
+
+test('townOptions: town flags for the town, the rest for watch; public hosts from the env too', async () => {
+  const { townOptions } = await import('../lib/commands/town.js');
+  const { opts, rest } = townOptions(['--port', '8080', '--host', '0.0.0.0', '--public-host', 'a.test', '--interval', '60', '--no-notify'], { ISSUE_MINER_TOWN_PUBLIC_HOSTS: 'b.test, c.test' });
+  assert.deepEqual([opts.port, opts.host, opts.publicHosts, opts.hours], [8080, '0.0.0.0', ['b.test', 'c.test', 'a.test'], 12]);
+  assert.deepEqual(rest, ['--interval', '60', '--no-notify']);
+  assert.throws(() => townOptions(['--port', 'x'], {}), /port number/);
+});
