@@ -12,7 +12,7 @@ const { townEvent, foldTown, townData, townSummary, shortNote, startTownServer }
 const at = (min) => new Date(Date.UTC(2026, 11, 11, 10, 0) + min * 60_000).toISOString();
 const raw = (min, id, type, msg, extra = {}) => ({ at: at(min), id, type, msg, ...extra });
 
-test('townEvent: states, launches (agent from the message), QA runs, attention, pause, verdicts, PRs; jobs and noise dropped', () => {
+test('townEvent: states, launches (agent from the message), QA runs, attention, pause, verdicts, PRs; noise dropped', () => {
   assert.deepEqual(townEvent(raw(0, 'ENG-1', 'state', 'a → b', { from: 'coding', to: 'reviewing' })), { t: at(0), id: 'ENG-1', k: 'state', from: 'coding', to: 'reviewing' });
   assert.deepEqual(townEvent(raw(0, 'ENG-1', 'launch', 'coding session started (engineer, pid 12)')), { t: at(0), id: 'ENG-1', k: 'launch', stage: 'coding', agent: 'engineer' });
   assert.equal(townEvent(raw(0, 'ENG-1', 'launch', 'reviewing session started (claude:sonnet, pid 9)')).agent, 'claude:sonnet');
@@ -24,7 +24,7 @@ test('townEvent: states, launches (agent from the message), QA runs, attention, 
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'E2E QA verdict PASS (exit 0) · /Users/me/run')).note, 'PASS');
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'PR opened: https://github.com/o/r/pull/1')).k, 'pr');
   assert.deepEqual(townEvent(raw(0, 'ENG-1', 'info', 'Paperclip: WER-1 is with reviewer', { handoff: 'reviewer' })), { t: at(0), id: 'ENG-1', k: 'handoff', agent: 'reviewer' });
-  assert.equal(townEvent(raw(0, 'job-qa-1', 'state', 'x', { from: 'a', to: 'b' })), null);
+  assert.equal(townEvent(raw(0, 'job-x-1', 'launch', 'coding session started (claude, pid 1)')), null, 'not an issue nor a PR job');
   assert.equal(townEvent(raw(0, 'usage', 'attention', 'new sessions on hold')), null, 'a global note is not an issue');
   assert.equal(townEvent(raw(0, 'ENG-1', 'info', 'tree pulled to the PR head')), null);
 });
@@ -219,4 +219,19 @@ test('/api/releases: the release pad from the lifecycle and GitHub (gh injected)
   } finally {
     await new Promise((res) => server.close(res));
   }
+});
+
+test('townEvent: a one-off PR job moves room by room with its launches and leaves on its result', () => {
+  const id = 'job-qa-demo-84-k3x9';
+  assert.deepEqual(townEvent(raw(0, id, 'launch', 'qa job for acme/demo#84: qa-briefing session started (claude:sonnet, pid 1)', { stage: 'qa-briefing', agent: 'claude:sonnet' })),
+    [{ t: at(0), id, k: 'state', from: null, to: 'qa-briefing' }, { t: at(0), id, k: 'launch', stage: 'qa-briefing', agent: 'claude:sonnet' }]);
+  assert.equal(townEvent(raw(0, id, 'launch', 'qa job for acme/demo#84: qa-briefing session started (pid 1)', { stage: 'qa-briefing' }))[1].agent, 'claude', 'older events name no agent');
+  assert.deepEqual(townEvent(raw(0, id, 'launch', 'creating QA env qa-x', { stage: 'qa-provisioning' })), [{ t: at(0), id, k: 'state', from: null, to: 'qa-provisioning' }]);
+  assert.equal(townEvent(raw(0, id, 'launch', 'E2E QA run started (--env qa-x)', { stage: 'qa-running' }))[1].agent, 'qa-agent');
+  assert.equal(townEvent(raw(0, id, 'deps', 'QA env qa-x: adding api-y', { stage: 'qa-provisioning' })), null);
+  assert.deepEqual(townEvent(raw(0, id, 'info', 'E2E QA of acme/demo#84 (https://github.com/acme/demo/pull/84): PASS — ok')).map((e) => [e.k, e.note ?? e.to]), [['verdict', 'PASS'], ['state', 'done']]);
+  assert.equal(townEvent(raw(0, id, 'error', 'qa of acme/demo#84 FAILED: env not ready')).to, 'failed');
+  assert.equal(townEvent(raw(0, 'job-review-t-2893-abc', 'info', 'review of o/t#2893 (https://github.com/o/t/pull/2893): CLEAN (nit) — fine')).to, 'done');
+  const f = foldTown([...townEvent(raw(0, id, 'launch', 'x', { stage: 'qa-briefing', agent: 'a' })), ...townEvent(raw(1, id, 'launch', 'y', { stage: 'qa-provisioning' }))]);
+  assert.deepEqual([f[id].state, f[id].session], ['qa-provisioning', null]);
 });

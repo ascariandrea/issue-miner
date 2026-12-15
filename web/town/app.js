@@ -26,11 +26,14 @@
     { key: 'review', name: 'Review room', x: 14, y: 0, w: 5, h: 6, states: ['reviewing', 'final-reviewing'] },
     { key: 'lounge', name: 'Agent lounge', x: 19, y: 0, w: 3, h: 6, states: [] },
     { key: 'you', name: 'Your office', x: 0, y: 9, w: 6, h: 6, states: ['awaiting-approval'] },
-    { key: 'qa', name: 'QA lab', x: 6, y: 9, w: 6, h: 6, states: ['qa-briefing', 'qa-provisioning', 'qa-running'] },
+    { key: 'qa', name: 'QA lab', x: 6, y: 9, w: 6, h: 6, states: ['qa-briefing', 'qa-provisioning', 'qa-running', 'qa-reporting'] },
     { key: 'mail', name: 'PR mailroom', x: 12, y: 9, w: 4, h: 6, states: ['opening-pr', 'pr-open', 'pr-rebasing'] },
     { key: 'launch', name: 'Release pad', x: 16, y: 9, w: 6, h: 6, states: ['merged', 'release-waiting', 'release-monitoring', 'released', 'release-failed'] },
   ];
   const ROOM = Object.fromEntries(ROOMS.map((r) => [r.key, r]));
+  // One-off PR jobs (issue-miner qa|review <PR>) are parcels too: job-qa-demo-84-k3x9 → "demo#84 QA".
+  const isJob = (id) => /^job-(?:qa|review)-/.test(id);
+  const nm = (id) => { const m = /^job-(qa|review)-(.+)-(\d+)-[a-z0-9]+$/.exec(id ?? ''); return m ? `${m[2]}#${m[3]} ${m[1] === 'qa' ? 'QA' : 'review'}` : id; };
   const roomOfState = (s) => ROOMS.find((r) => r.states.includes(s)) ?? null;
   // An attention line sends an issue to your office, except while it waits on a release:
   // those lines are "still watching the deploy" notes, so it stays on the pad with its "!".
@@ -44,7 +47,7 @@
   const STAGE_VERB = {
     triaging: 'reading the issue', planning: 'writing a plan', coding: 'coding', fixing: 'fixing', 'qa-fixing': 'fixing QA',
     'final-fixing': 'last fixes', 'pr-fixing': 'PR comments', 'release-fixing': 'hotfix', reviewing: 'reviewing', 'final-reviewing': 'final review',
-    'opening-pr': 'opening the PR', 'qa-briefing': 'QA briefing', 'qa-provisioning': 'building an env', 'qa-running': 'testing',
+    'opening-pr': 'opening the PR', 'qa-briefing': 'QA briefing', 'qa-provisioning': 'building an env', 'qa-running': 'testing', 'qa-reporting': 'reporting QA',
     'release-monitoring': 'watching prod', 'pr-rebasing': 'rebasing',
   };
 
@@ -765,7 +768,7 @@
     const st = snap[sp.id], sel = sp.id === selected;
     font(10, 'mono', '600'); const tw = ctx.measureText(sp.id).width;
     ctx.fillStyle = sel ? C['--sel'] : C['--tag']; roundRect(x - tw / 2 - 4 * KT, ty - 10 * KT, tw + 8 * KT, 14 * KT, 3 * KT); ctx.fill();
-    ctx.fillStyle = sel ? C['--bg'] : C['--tag-fg']; ctx.textAlign = 'center'; ctx.fillText(sp.id, x, ty + 0.5 * KT); ctx.textAlign = 'left';
+    ctx.fillStyle = sel ? C['--bg'] : C['--tag-fg']; ctx.textAlign = 'center'; ctx.fillText(nm(sp.id), x, ty + 0.5 * KT); ctx.textAlign = 'left';
     if (st?.attn) bubble(x + tw / 2 + 8 * K, ty - 7 * K, '!', C['--warn']);
     else if (st?.paused) bubble(x + tw / 2 + 8 * K, ty - 7 * K, 'z', C['--muted']);
   }
@@ -949,7 +952,7 @@
     if (sp.kind === 'issue') {
       const s = snap[sp.id];
       if (/^release-|^merged$/.test(s.state ?? '') && !details.has(sp.id)) loadDetails(sp.id);
-      return `<b>${sp.id}</b>${TITLES[sp.id] ? `<br>${esc(TITLES[sp.id].slice(0, 70))}` : ''}<br>${esc(s.state ?? 'arriving')}${releaseLine(details.get(sp.id)) ? ` · ${releaseLine(details.get(sp.id))}` : ''}${s.session ? ` · with ${agentInfo(s.session.agent).label}` : ''}${s.attn ? `<br><span class="warn">${needsYou(s) ? 'needs you' : 'note'}: ${esc(s.attn)}</span>` : ''}<br><span class="muted">click for details and actions</span>`;
+      return `<b>${esc(nm(sp.id))}</b>${TITLES[sp.id] ? `<br>${esc(TITLES[sp.id].slice(0, 70))}` : ''}<br>${esc(s.state ?? 'arriving')}${releaseLine(details.get(sp.id)) ? ` · ${releaseLine(details.get(sp.id))}` : ''}${s.session ? ` · with ${agentInfo(s.session.agent).label}` : ''}${s.attn ? `<br><span class="warn">${needsYou(s) ? 'needs you' : 'note'}: ${esc(s.attn)}</span>` : ''}<br><span class="muted">click for details and actions</span>`;
     }
     const mins = sp.at ? Math.round((curT - sp.at) / 60000) : 0;
     return `<b>${esc(agentInfo(sp.agent).long)}</b><br>${sp.carrying ? `carrying ${sp.carrying} to ${roomFor(snap[sp.carrying])?.name ?? 'the hall'}` : sp.leaving ? 'heading back to the lounge' : `on ${sp.id} for ${mins} min`}<br><span class="muted">click to jump to its issue</span>`;
@@ -963,7 +966,7 @@
   function describe(e) {
     const ag = e.agent ? agentInfo(e.agent).label : '';
     switch (e.k) {
-      case 'state': return `${esc(e.from ?? 'new')} → <b>${esc(e.to)}</b>`;
+      case 'state': return e.from == null && isJob(e.id) ? `now <b>${esc(e.to)}</b>` : `${esc(e.from ?? 'new')} → <b>${esc(e.to)}</b>`;
       case 'launch': return `${ag} starts ${esc(e.stage)}${e.note ? ` on a ${e.note}` : ''}`;
       case 'attn': return `<span class="warn">needs you:</span> ${esc(e.note)}`;
       case 'pause': return 'paused by hand';
@@ -991,7 +994,7 @@
       const s = snap[id];
       const ag = s.session ? agentInfo(s.session.agent).label : '';
       return `<li><button type="button" class="issue${id === selected ? ' sel' : ''}" data-id="${id}" aria-pressed="${id === selected}">
-        <span class="dot" style="background:var(--i${colorIndex[id] + 1})"></span><span class="id">${id}</span>${s.seen ? stateChip(s) : '<span class="chip idle">not in yet</span>'}<span class="who">${ag}</span></button></li>`;
+        <span class="dot" style="background:var(--i${colorIndex[id] + 1})"></span><span class="id">${esc(nm(id))}</span>${s.seen ? stateChip(s) : '<span class="chip idle">not in yet</span>'}<span class="who">${ag}</span></button></li>`;
     };
     const ended = (id) => EXIT_STATES.has(snap[id].state);
     const liveIds = [...IDS].filter((id) => !ended(id)).sort((a, b) => (needsYou(snap[b]) - needsYou(snap[a])) || a.localeCompare(b));
@@ -1002,11 +1005,11 @@
     $('issuecount').textContent = `${liveIds.length} in flight`;
     $('end').textContent = hhmm(T1);
     const recent = EVENTS.slice(0, ptr).filter((e) => !e.seed).slice(-7).reverse();
-    $('ticker').innerHTML = recent.map((e) => `<li><time>${hhmm(e.ms)}</time><span class="id">${esc(e.id.replace(/^[A-Za-z]+-/, ''))}</span><span class="what">${describe(e)}</span></li>`).join('') || '<li class="empty">Nothing yet. Press Play.</li>';
+    $('ticker').innerHTML = recent.map((e) => `<li><time>${hhmm(e.ms)}</time><span class="id">${esc(isJob(e.id) ? nm(e.id) : e.id.replace(/^[A-Za-z]+-/, ''))}</span><span class="what">${describe(e)}</span></li>`).join('') || '<li class="empty">Nothing yet. Press Play.</li>';
     const s = snap[selected];
     const mine = EVENTS.slice(0, ptr).filter((e) => e.id === selected && !e.seed).slice(-5).reverse();
     const r = roomFor(s);
-    $('detail').innerHTML = `<h3><span class="dot" style="background:var(--i${colorIndex[selected] + 1})"></span>${selected}</h3>
+    $('detail').innerHTML = `<h3><span class="dot" style="background:var(--i${colorIndex[selected] + 1})"></span>${esc(nm(selected))}</h3>
       ${TITLES[selected] ? `<p class="title">${esc(TITLES[selected])}</p>` : ''}
       <dl>
         <dt>Stage</dt><dd>${s.seen ? esc(s.state ?? 'arriving') : 'not started yet'}</dd>
@@ -1038,6 +1041,7 @@
   }
   // Which buttons an issue gets, from its current state. `confirm` ones need a second click.
   function actionsFor(id) {
+    if (isJob(id)) return []; // steered from the CLI / TUI
     const s = snap[id] ?? {}, d = details.get(id);
     const paused = d?.paused ?? s.paused, running = d ? Boolean(d.running) : Boolean(s.session);
     const st = d?.state ?? s.state;
@@ -1059,7 +1063,7 @@
     return esc(`${what}${r.repo ? ` of ${r.repo}` : ''}${since}${r.tag ? ` (tag ${r.tag})` : ''}`);
   }
   const btns = (id) => (TOKEN ? actionsFor(id).map((a) => `<button type="button" class="act${a.primary ? ' primary' : ''}" data-act="${a.action}" data-id="${esc(id)}" data-confirm="${a.confirm ? 1 : ''}" title="${esc(a.hint)}">${esc(a.label)}</button>`).join('')
-    + `<button type="button" class="act${snap[id]?.attn ? ' primary' : ''}" data-steer="${esc(id)}" title="Write a note for its agents, re-run or move it, or dismiss what it waits on.">Steer…</button>` : '');
+    + (isJob(id) ? '' : `<button type="button" class="act${snap[id]?.attn ? ' primary' : ''}" data-steer="${esc(id)}" title="Write a note for its agents, re-run or move it, or dismiss what it waits on.">Steer…</button>`) : '');
   const links = (d) => [d?.prUrl && `<a href="${esc(d.prUrl)}" target="_blank" rel="noopener">Open PR ↗</a>`, d?.url && `<a href="${esc(d.url)}" target="_blank" rel="noopener">Open issue ↗</a>`].filter(Boolean).join('');
   function toast(text, tone = '') {
     const el = document.createElement('div'); el.className = `toast ${tone}`; el.textContent = text;
@@ -1110,7 +1114,7 @@
   const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   function renderSteer(force = false) {
     const box = $('steer'), d = selected ? details.get(selected) : null;
-    if (!TOKEN || !d) { box.hidden = true; return; }
+    if (!TOKEN || !d || d.job) { box.hidden = true; return; }
     const key = JSON.stringify([selected, d.state, Boolean(d.running), d.attention, d.notes?.length, d.paused]);
     if (!force && key === steerKey) return;
     // Rebuilding the selects under an open one would reset what you are picking.
@@ -1201,7 +1205,7 @@
     let html = '';
     if (w.kind === 'issue') {
       const s = snap[w.id] ?? {}, d = details.get(w.id), r = roomFor(s);
-      html = `<h3><span class="dot" style="background:var(--i${(colorIndex[w.id] ?? 0) + 1})"></span>${esc(w.id)} ${s.seen ? stateChip(s) : ''}</h3>
+      html = `<h3><span class="dot" style="background:var(--i${(colorIndex[w.id] ?? 0) + 1})"></span>${esc(nm(w.id))} ${s.seen ? stateChip(s) : ''}</h3>
         ${TITLES[w.id] ? `<p class="title">${esc(TITLES[w.id])}</p>` : ''}
         <p class="muted">${r ? esc(r.name) : 'Hallway'}${s.session ? ` · with ${esc(agentInfo(s.session.agent).label)} for ${Math.round((curT - s.session.at) / 60000)} min` : ''}${(d?.paused ?? s.paused) ? ' · paused' : ''}</p>
         ${s.attn ? `<p class="warn">${needsYou(s) ? 'Needs you' : 'Note'}: ${esc(d?.attention ?? s.attn)}</p>` : ''}
@@ -1222,7 +1226,7 @@
         <p class="muted">${ROOM_ABOUT[w.room.key]}</p>
         ${w.room.key === 'launch' && padRels().length ? `<ul class="rellist">${padRels().slice(0, 4).map((g) => releaseHtml(g, 4)).join('')}</ul>${padRels().length > 4 ? `<p class="muted">${padRels().length - 4} more in the Releases panel.</p>` : ''}`
           : w.room.key === 'lounge' ? `<p>${idleAgents().map((a) => esc(agentInfo(a).label)).join(', ') || 'Nobody free right now.'}</p>`
-          : ids.length ? `<ul class="roomlist">${ids.map((id) => `<li><button type="button" class="linkish" data-jump="${esc(id)}">${esc(id)}</button> ${stateChip(snap[id])} <span class="muted">${esc((TITLES[id] ?? '').slice(0, 48))}</span></li>`).join('')}</ul>` : '<p class="muted">Empty right now.</p>'}`;
+          : ids.length ? `<ul class="roomlist">${ids.map((id) => `<li><button type="button" class="linkish" data-jump="${esc(id)}">${esc(nm(id))}</button> ${stateChip(snap[id])} <span class="muted">${esc((TITLES[id] ?? '').slice(0, 48))}</span></li>`).join('')}</ul>` : '<p class="muted">Empty right now.</p>'}`;
     }
     pop.innerHTML = `<button type="button" class="x" data-close aria-label="Close">×</button>${html}`;
     pop.hidden = false;
