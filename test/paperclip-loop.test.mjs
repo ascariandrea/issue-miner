@@ -805,3 +805,28 @@ test('a waiter rides out a gateway outage: the round goes on instead of a failed
   assert.equal(lines.filter((l) => /paperclip unreachable/.test(l)).length, 1);
   assert.ok(fake.calls.length > 0);
 });
+
+test('a fetch or push that fails on the way to GitHub (ssh reset, timeout) is retried; a wrong ref or key is not', () => {
+  const reset = 'kex_exchange_identification: read: Connection reset by peer\nConnection reset by 140.82.121.4 port 22\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.';
+  const denied = 'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.';
+  assert.equal(pc.transientGitError(reset), true);
+  assert.equal(pc.transientGitError(denied), false);
+  assert.equal(pc.transientGitError("fatal: couldn't find remote ref feature/x"), false);
+  assert.equal(pc.transientGitError("fatal: '/tmp/x.git' does not appear to be a git repository\nfatal: Could not read from remote repository."), false);
+  assert.equal(pc.gitWhy(reset), 'Connection reset by 140.82.121.4 port 22; fatal: Could not read from remote repository.', "ssh's own line says why");
+  assert.equal(pc.gitWhy(denied), 'git@github.com: Permission denied (publickey).; fatal: Could not read from remote repository.');
+
+  const runs = (...results) => { const calls = []; return { calls, run: (cwd, args) => { calls.push(args); return results[calls.length - 1]; } }; };
+  const slept = [];
+  const opts = (r) => ({ run: r.run, sleep: (ms) => slept.push(ms), delays: [2000, 8000], log: () => {} });
+  let r = runs({ ok: false, err: reset }, { ok: true, out: '', err: '' });
+  assert.equal(pc.gitRemote('/w', ['fetch', 'origin', 'b'], opts(r)).ok, true);
+  assert.deepEqual([r.calls.length, slept], [2, [2000]]);
+  r = runs({ ok: false, err: denied });
+  assert.equal(pc.gitRemote('/w', ['fetch', 'origin', 'b'], opts(r)).ok, false);
+  assert.equal(r.calls.length, 1, 'a denied key fails every time: no retry');
+  slept.length = 0;
+  r = runs({ ok: false, err: reset }, { ok: false, err: reset }, { ok: false, err: reset });
+  assert.equal(pc.gitRemote('/w', ['push', 'origin', 'b'], opts(r)).ok, false);
+  assert.deepEqual([r.calls.length, slept], [3, [2000, 8000]], 'three tries, then it stops');
+});
