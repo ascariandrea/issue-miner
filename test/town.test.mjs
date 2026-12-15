@@ -282,3 +282,21 @@ test('townOptions: town flags for the town, the rest for watch; public hosts fro
   assert.deepEqual(rest, ['--interval', '60', '--no-notify']);
   assert.throws(() => townOptions(['--port', 'x'], {}), /port number/);
 });
+
+test('close() does not hang on a page left open: its live stream and keep-alive socket are closed', async () => {
+  const { request } = await import('node:http');
+  const path = join(state, 'ev-close.jsonl');
+  writeFileSync(path, '');
+  const server = await startTownServer({ port: 0, path, lifecycle: {} });
+  const port = server.address().port;
+  const agent = new (await import('node:http')).Agent({ keepAlive: true });
+  const streamEnded = new Promise((done) => {
+    request({ host: '127.0.0.1', port, path: '/api/stream', agent }, (res) => { res.on('data', () => {}); res.on('end', done); res.on('close', done); }).end();
+  });
+  await new Promise((r) => setTimeout(r, 100));
+  const t0 = Date.now();
+  await new Promise((done) => server.close(done));
+  assert.ok(Date.now() - t0 < 1500, `closed in ${Date.now() - t0} ms`);
+  await streamEnded;
+  agent.destroy();
+});
