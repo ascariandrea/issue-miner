@@ -134,6 +134,8 @@ test('actions: only from our page (token + origin + host), only listed commands,
     ran.pop();
     assert.equal((await (await post({ id: 'ENG-9', action: 'release-check' })).json()).command, 'issue-miner release-check ENG-9');
     ran.pop();
+    assert.equal((await (await post({ id: 'ENG-9', action: 'sync' })).json()).command, 'issue-miner reconcile ENG-9');
+    ran.pop();
 
     // Steering: the note is one argument after --then, whatever it says; states are checked.
     ran.length = 0;
@@ -231,7 +233,20 @@ test('townEvent: a one-off PR job moves room by room with its launches and leave
   assert.equal(townEvent(raw(0, id, 'deps', 'QA env qa-x: adding api-y', { stage: 'qa-provisioning' })), null);
   assert.deepEqual(townEvent(raw(0, id, 'info', 'E2E QA of acme/demo#84 (https://github.com/acme/demo/pull/84): PASS — ok')).map((e) => [e.k, e.note ?? e.to]), [['verdict', 'PASS'], ['state', 'done']]);
   assert.equal(townEvent(raw(0, id, 'error', 'qa of acme/demo#84 FAILED: env not ready')).to, 'failed');
+  assert.equal(townEvent(raw(0, id, 'launch', 'posting the QA result on https://github.com/acme/demo/pull/84', { stage: 'qa-reporting' })), null, 'after the result: the job has ended');
   assert.equal(townEvent(raw(0, 'job-review-t-2893-abc', 'info', 'review of o/t#2893 (https://github.com/o/t/pull/2893): CLEAN (nit) — fine')).to, 'done');
   const f = foldTown([...townEvent(raw(0, id, 'launch', 'x', { stage: 'qa-briefing', agent: 'a' })), ...townEvent(raw(1, id, 'launch', 'y', { stage: 'qa-provisioning' }))]);
   assert.deepEqual([f[id].state, f[id].session], ['qa-provisioning', null]);
+});
+
+test('townData: a stage changed without an event ends the replay with a sync to the record; the town action sync runs reconcile', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'town-sync-'));
+  const path = join(dir, 'events.jsonl');
+  const now = Date.parse('2026-01-01T12:00:00Z');
+  const ev = (min, id, from, to) => JSON.stringify({ at: new Date(now + min * 60_000).toISOString(), id, type: 'state', msg: `${from} → ${to}`, from, to });
+  writeFileSync(path, [ev(-60, 'ENG-1', 'coding', 'pr-open'), ev(-50, 'ENG-2', 'coding', 'reviewing')].join('\n'));
+  const d = townData({ hours: 12, now, path, lifecycle: { 'ENG-1': { state: 'merged', attention: 'checks red — fix' }, 'ENG-2': { state: 'reviewing' } } });
+  const syncs = d.events.filter((e) => e.k === 'sync');
+  assert.deepEqual(syncs.map((e) => [e.id, e.to, e.attn, e.t]), [['ENG-1', 'merged', 'checks red', new Date(now).toISOString()]]);
+  assert.equal(foldTown([...d.seed, ...d.events])['ENG-1'].state, 'merged');
 });
