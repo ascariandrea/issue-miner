@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- `issue-miner up`: the town and `watch` in one process, to run issue-miner as a service. `town` (and `up`) take `--host` and `--public-host NAME` (or `ISSUE_MINER_TOWN_PUBLIC_HOSTS`) to be served under another name behind an authenticating proxy; any other Host is still refused.
 - Release pad: an older release left "shipped, not checked" or "in production, not followed" folds away once a newer release of the same repo is in production (its deploy is superseded; a late check rarely tells anything). A line lists them with Show them / Fold them; shown, their chip says "superseded by vX". Releases being checked, failed or on their way always stay.
 - Release pad with automerged release PRs (several releases a day):
   - **Deploy times:** a release's deploys were looked for in the newest 100 workflow runs after its merge; on a busy repo that is only today's, so older releases all showed today's deploy. The lookup now pages back (from the merge to 3 days after it) to the first deploy, and uses issue-miner's own record of a deploy when it has one.
