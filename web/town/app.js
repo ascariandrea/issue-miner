@@ -114,7 +114,11 @@
       }
     } else if (e.k === 'pause') s.paused = true;
     else if (e.k === 'resume') s.paused = false;
-    else if (e.k === 'verdict') { s.verdict = e.note; if (live) floaters.push({ id: e.id, text: e.note, age: 0 }); }
+    else if (e.k === 'sync') {
+      // The record says otherwise than the events did (Sync): it wins.
+      s.state = e.to; s.attn = e.attn ?? null; if (!e.running) s.session = null;
+      if (live) floaters.push({ id: e.id, text: 'synced', age: 0 });
+    } else if (e.k === 'verdict') { s.verdict = e.note; if (live) floaters.push({ id: e.id, text: e.note, age: 0 }); }
     else if (e.k === 'pr' && live) floaters.push({ id: e.id, text: 'PR opened', age: 0 });
   }
   function seek(t, live) {
@@ -973,6 +977,7 @@
       case 'resume': return 'resumed';
       case 'verdict': return `QA verdict <b>${esc(e.note)}</b>`;
       case 'pr': return 'PR opened';
+      case 'sync': return `synced: <b>${esc(e.to)}</b>`;
       case 'handoff': return e.agent === 'person' ? 'handed to a person' : `handed to ${esc(agentInfo(e.agent).label)}`;
       default: return esc(e.k);
     }
@@ -1053,6 +1058,7 @@
     if (STAYS.has(st)) out.push({ action: 'mark-released', label: 'Mark released', confirm: true, hint: 'Stops following the release (advance to released), e.g. when it will not deploy.' });
     if (/^qa-|pr-open|final-review/.test(st ?? '') || (d?.qa && !/^release-|^merged$/.test(st ?? ''))) out.push({ action: 'rerun-qa', label: 'Re-run QA', confirm: true, hint: 'Writes a new QA brief and runs QA again.' });
     if (!paused) out.push({ action: 'pause', label: 'Pause', hint: 'The watcher leaves it alone until you resume.' });
+    out.push({ action: 'sync', label: 'Sync', hint: 'Checks its PR on GitHub, Linear and its session (issue-miner reconcile), then shows its real stage.' });
     return out;
   }
   // "staging deploy of weroad/x, waiting since 10:38" from /api/issue's release block.
@@ -1083,7 +1089,19 @@
       const last = String(body.out ?? body.error ?? '').split('\n').filter(Boolean).pop() ?? '';
       toast(`${body.command ?? action}: ${body.ok ? 'done' : 'failed'}${last ? ` · ${last}` : ''}`, body.ok ? 'good' : 'bad');
     } catch (err) { toast(`${action} failed: ${err.message}`, 'bad'); }
-    await loadDetails(id); renderPanel(true); if (popFor?.id === id) refreshPop();
+    await loadDetails(id);
+    if (action === 'sync') syncFromRecord(id);
+    renderPanel(true); if (popFor?.id === id) refreshPop();
+  }
+  // After Sync: when the town's picture of an issue differs from its record (stage, "!", a
+  // session), a sync event puts the record's on the map. Same picture: a toast says so.
+  function syncFromRecord(id) {
+    const d = details.get(id), s = snap[id];
+    if (!d?.state || !s) return;
+    const attn = d.attention ? d.attention.split(' — ')[0].slice(0, 90) : null;
+    if (s.state === d.state && Boolean(s.attn) === Boolean(attn) && (Boolean(s.session) === Boolean(d.running) || d.running)) { toast(`${id} is in sync: ${d.state}`, 'good'); return; }
+    ingest([{ t: new Date().toISOString(), id, k: 'sync', to: d.state, attn, running: Boolean(d.running) }]);
+    toast(`${id} synced: now ${d.state}`, 'good');
   }
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-act]'); if (b) { ev.stopPropagation(); act(b); return; }
