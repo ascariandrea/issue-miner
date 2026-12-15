@@ -11,7 +11,9 @@ import { cmdCleanup, cmdLearn, cmdMissed, cmdRebase, cmdReconcile, cmdReleaseChe
 import { cmdCost, cmdFocus, cmdLifecycle, cmdList, cmdStats, cmdStatus, cmdSummary, cmdTui } from '../lib/commands/status.js';
 import { cmdWait, cmdWatch } from '../lib/commands/watch.js';
 import { cmdPaperclipReattach, cmdPaperclipStage } from '../lib/commands/paperclip.js';
-import { cmdTown } from '../lib/commands/town.js';
+import { cmdTown } from '../lib/commands/town.js';import { cmdErrors } from '../lib/commands/errors.js';
+import { recordError } from '../lib/errors.js';
+
 
 const COMMANDS = {
   init: cmdInit,
@@ -63,6 +65,7 @@ const COMMANDS = {
   'release-fix': cmdReleaseFix,
   'release-poll': cmdReleasePoll,
   'release-check': cmdReleaseCheck,
+  errors: cmdErrors,
   rebase: cmdRebase,
   help: cmdHelp,
 };
@@ -75,8 +78,18 @@ async function main() {
     await handler(args);
   } catch (err) {
     console.error(chalk.red(`[issue-miner] ${err.message}`));
+    recordError({ source: 'cli', cmd: [cmd, ...args].join(' ').slice(0, 200), msg: err.message, stack: err.stack });
     process.exitCode = 1;
   }
+}
+
+// Anything that escapes main (a timer, a stream): recorded, then the usual crash.
+for (const ev of ['uncaughtException', 'unhandledRejection']) {
+  process.on(ev, (err) => {
+    recordError({ source: 'crash', cmd: process.argv.slice(2).join(' ').slice(0, 200), msg: err?.message ?? String(err), stack: err?.stack });
+    console.error(err);
+    process.exit(1);
+  });
 }
 
 main();

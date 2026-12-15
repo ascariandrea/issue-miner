@@ -13,6 +13,16 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // Only the page the town server serves carries a token; elsewhere (e.g. a static copy) no buttons.
   const TOKEN = document.querySelector('meta[name="town-token"]')?.content ?? null;
+  // This page's own errors go to the town's error log (issue-miner errors), once per message.
+  const reported = new Set();
+  function reportError(msg, stack) {
+    const key = String(msg).slice(0, 200);
+    if (reported.has(key) || reported.size > 50) return;
+    reported.add(key);
+    fetch('api/client-error', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ msg: key, stack: stack ? String(stack).slice(0, 2000) : null }) }).catch(() => {});
+  }
+  addEventListener('error', (e) => reportError(`town page: ${e.message}${e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno})` : ''}`, e.error?.stack));
+  addEventListener('unhandledrejection', (e) => reportError(`town page: ${e.reason?.message ?? e.reason}`, e.reason?.stack));
   // The token changes when the town restarts: a page loaded before that would be refused.
   // On a refusal, take the new one from the page the server serves now and try once more.
   let token = TOKEN;
@@ -1412,6 +1422,15 @@
   });
   // Monitor / Stats tabs (deep link: #stats). The office canvas re-fits when it shows again.
   const TABS = ['monitor', 'stats'];
+  async function loadErrors() {
+    let data;
+    try { data = await (await fetch('api/errors', { cache: 'no-store' })).json(); } catch { $('errs').innerHTML = '<li class="empty">Could not load the errors.</li>'; return; }
+    const g = data.groups ?? [];
+    $('errcount').textContent = g.length ? `${g.length} kind${g.length > 1 ? 's' : ''}` : '';
+    $('errs').innerHTML = g.length ? g.map((x) => `<li><div><span class="n">${x.count}×</span><span class="sig">${esc(x.sig)}</span></div>
+      <div class="meta">${esc(x.sources.join(', '))} · last ${esc(when(x.last))}${x.count > 1 ? ` · first ${esc(when(x.first))}` : ''}${x.ids.length ? ` · ${x.ids.map((id) => esc(nm(id))).join(', ')}` : ''}</div></li>`).join('')
+      : '<li class="empty">No errors in the last 7 days.</li>';
+  }
   function showTab(name, focus) {
     if (!TABS.includes(name)) name = 'monitor';
     for (const t of TABS) {
@@ -1421,6 +1440,7 @@
       if (on && focus) tab.focus();
     }
     if (name === 'monitor') dispatchEvent(new Event('resize'));
+    if (name === 'stats') loadErrors();
     if (location.hash.slice(1) !== name) history.replaceState(null, '', name === 'monitor' ? location.pathname + location.search : `#${name}`);
   }
   for (const t of TABS) $(`tab-${t}`).addEventListener('click', () => showTab(t));
