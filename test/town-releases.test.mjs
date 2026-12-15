@@ -181,3 +181,42 @@ test('townReleases: shipped and checked → "shipped"; shipped with its last che
   assert.deepEqual([by.next.checkable, by.next.pollable, by.next.releasable], [['ENG-3'], ['ENG-3'], ['ENG-3']]);
   assert.deepEqual(releases.map((g) => g.status).slice(-2), ['unchecked', 'shipped'], 'shipped last, unchecked just before');
 });
+
+test('githubDeploy: pages back through the runs after the merge (newest first, 100 a page) to the oldest deploy', async () => {
+  const pages = { 1: Array.from({ length: 100 }, (_, i) => ({ id: 1000 + i, sha: `n${i}`, event: 'push', name: 'ci', createdAt: ago(100 - i) })), 2: [{ id: 7, sha: 'first', event: 'push', name: 'ci', createdAt: ago(900) }] };
+  const asked = [];
+  const gh = async (args) => {
+    const path = args[1] ?? '';
+    const r = /\/actions\/runs\?.*created=([^&]+)&per_page=100&page=(\d+)/.exec(path);
+    if (r) { asked.push(r[1]); return { runs: pages[r[2]] ?? [] }; }
+    const j = /\/actions\/runs\/(\d+)\/jobs/.exec(path);
+    if (j) return { jobs: [{ name: 'deploy-staging', conclusion: 'success', at: j[1] === '7' ? ago(895) : ago(5), url: `u${j[1]}` }] };
+    if (/\/compare\//.test(path)) return { status: 'ahead' };
+    return null;
+  };
+  const d = await githubDeploy({ repo: 'o/r', base: 'main', fromSha: 'm', since: ago(1000), stage: { deployJob: 'deploy-staging' }, gh, cache: new Map(), now: NOW });
+  assert.deepEqual([d.url, d.at], ['u7', ago(895)], 'the first deploy after the merge, not today\'s');
+  assert.equal(asked.length, 2);
+  assert.match(asked[0], /^\d{4}-\d\d-\d\dT[\d:]+\.\.\d{4}-\d\d-\d\dT[\d:]+$/, 'a bounded window (merge .. at most 3 days after)');
+});
+
+test('townReleases: a deploy issue-miner recorded is used as is; in production with no issue followed → "live", pollable (starts following)', async () => {
+  const stagesCfg = { release: { stages: [{ name: 'staging', trigger: 'merge', deployJob: 'deploy-staging' }, { name: 'production', trigger: 'release', deployJob: 'deploy-production' }] } };
+  const { gh, calls } = fakeGh({
+    releases: [{ tag_name: 'v3.0.0', name: 'v3.0.0', html_url: 'r3', published_at: ago(120), body: '* c ([#3](x)) ([c](y))' }],
+    runs: [{ id: 9, sha: 'p9', event: 'release', name: 'ci', createdAt: ago(100) }],
+    jobs: { 9: [{ name: 'deploy-production', conclusion: 'success', at: ago(95), url: 'u9' }, { name: 'deploy-staging', conclusion: 'success', at: ago(96), url: 'u9s' }] },
+  });
+  const lifecycle = {
+    // Release tracking never started (GitHub timed out): merged, no release record.
+    'ENG-3': { state: 'merged', prUrl: 'https://github.com/o/r/pull/3', history: [{ at: ago(130) }] },
+    // Followed through staging: its deploy is in the record.
+    'ENG-4': { state: 'release-waiting', prUrl: 'https://github.com/o/r/pull/4', release: { repo: 'o/r', stage: 'production', phase: 'tag', mergeSha: 'm4', mergedAt: ago(60), history: [{ stage: 'staging', deploy: { finishedAt: ago(50), url: 'rec4', sha: 'm4' }, checks: [{}, {}] }] }, history: [{ at: ago(60) }] },
+  };
+  const { releases } = await townReleases({ lifecycle, cfg: stagesCfg, now: NOW, gh });
+  const by = Object.fromEntries(releases.map((g) => [g.tag ?? 'next', g]));
+  assert.equal(by['v3.0.0'].status, 'live');
+  assert.deepEqual(by['v3.0.0'].pollable, ['ENG-3'], 'Look for deploys starts following it');
+  assert.deepEqual(by.next.stages[0].deployed, { at: ago(50), url: 'rec4' });
+  assert.equal(calls.filter((c) => /actions\/runs\?/.test(c) && /2026-12-14T10:59/.test(c)).length, 0, 'no runs asked for the recorded staging deploy');
+});

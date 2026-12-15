@@ -1346,7 +1346,7 @@
     if (popFor?.kind === 'room' && popFor.room.key === 'launch') refreshPop();
   }
   const STAGE_MARK = { done: '✓', deploying: '…', watching: '◉', deployed: '↑', waiting: '○', failed: '✗', todo: '' };
-  const relStatus = { failed: 'failed', deploying: 'deploying', watching: 'watching', deployed: 'deployed, not checked', waiting: 'waiting for the release', todo: 'queued', unchecked: 'shipped, not checked', shipped: 'shipped' };
+  const relStatus = { failed: 'failed', deploying: 'deploying', watching: 'watching', deployed: 'deployed, not checked', waiting: 'waiting for the release', todo: 'queued', unchecked: 'shipped, not checked', live: 'in production, not followed', shipped: 'shipped' };
   const STAGE_SAYS = { done: 'deployed and checked', deploying: 'deploying', watching: 'deployed, issue-miner checking it', deployed: 'deployed (GitHub), issue-miner has not checked it', waiting: 'waiting for the release', failed: 'failed', todo: 'not yet' };
   const ago = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `${m} min` : m < 1440 ? `${(m / 60).toFixed(m < 600 ? 1 : 0)} h` : `${Math.round(m / 1440)} d`; };
   const stageChip = (s) => {
@@ -1373,11 +1373,12 @@
     if (!TOKEN) return '';
     const ids = (a) => esc((a ?? []).join(' '));
     const urgent = g.unwatched || ['deployed', 'unchecked'].includes(g.status);
+    const startIt = g.status === 'live';
     const b = [];
     if (g.checkable?.length) b.push(`<button type="button" class="act${urgent ? ' primary' : ''}" data-relact="release-check" data-ids="${ids(g.checkable)}" title="issue-miner release-check ${ids(g.checkable)}: a check of the deploy (logs, errors) now, whatever the schedule">Check now</button>`);
-    if (g.pollable?.length) b.push(`<button type="button" class="act" data-relact="release-poll" data-ids="${ids(g.pollable)}" title="issue-miner release-poll ${ids(g.pollable)}: look for the release tag and the deploys now, and run a check that is due">Look for deploys</button>`);
+    if (g.pollable?.length) b.push(`<button type="button" class="act${startIt ? ' primary' : ''}" data-relact="release-poll" data-ids="${ids(g.pollable)}" title="issue-miner release-poll ${ids(g.pollable)}: look for the release tag and the deploys now (and start following an issue no one follows), and run a check that is due">Look for deploys</button>`);
     if (g.releasable?.length) b.push(`<button type="button" class="act" data-relact="mark-released" data-confirm="Sure? Mark released" data-ids="${ids(g.releasable)}" title="Stop following it: you checked it yourself (issue-miner advance <ID> released)">Mark released</button>`);
-    if (g.status === 'unchecked') b.push(`<button type="button" class="act" data-relhide="${esc(g.key)}" title="Hide this release here (this browser only)">Hide</button>`);
+    if (['unchecked', 'live'].includes(g.status)) b.push(`<button type="button" class="act" data-relhide="${esc(g.key)}" title="Hide this release here (this browser only)">Hide</button>`);
     return b.length ? `<div class="racts">${b.join('')}</div>` : '';
   }
   // Releases shipped and checked leave the pad; shipped unchecked ones stay until checked or hidden.
@@ -1392,9 +1393,9 @@
     const gone = RELEASES.length - shown.length;
     el.innerHTML = (shown.map((g) => releaseHtml(g)).join('') || '<li class="empty">Nothing on its way: every release is shipped and checked.</li>')
       + (gone ? `<li class="relhidden">${gone} shipped and checked${hidden.size ? ' or hidden' : ''} not shown.${hidden.size ? ' <button type="button" class="linkish" data-relunhide>Show hidden</button>' : ''}</li>` : '');
-    const going = shown.filter((g) => g.status !== 'unchecked');
+    const going = shown.filter((g) => !['unchecked', 'live'].includes(g.status));
     const c = $('relcount'); if (c) c.textContent = going.length ? `${going.length} on the way` : '';
-    const alert = shown.filter((g) => g.unwatched || g.status === 'failed' || g.status === 'unchecked' || g.status === 'deployed');
+    const alert = shown.filter((g) => g.unwatched || ['failed', 'unchecked', 'deployed', 'live'].includes(g.status));
     const k = $('k-rel');
     if (k) {
       k.querySelector('.k-val').textContent = String(going.length);
