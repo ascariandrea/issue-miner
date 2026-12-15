@@ -1360,7 +1360,7 @@
     const head = prs.slice(0, open), rest = prs.slice(open);
     return `<li class="rel"><div class="rhead">${g.url ? `<a class="rtag" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.tag ?? g.title)}</a>` : `<span class="rtag">${esc(g.title)}</span>`}
         <span class="rrepo">${esc(g.repo)}${g.kind === 'next' ? ' · not cut yet' : ''}</span>
-        <span class="chip${g.unwatched ? ' need' : ''}" style="--chip:var(--r-launch)">${g.unwatched ? 'not watched' : esc(relStatus[g.status] ?? g.status)}</span></div>
+        <span class="chip${g.unwatched ? ' need' : ''}" style="--chip:var(--r-launch)">${g.unwatched ? 'not watched' : esc(relStatus[g.status] ?? g.status)}${g.superseded ? ` · superseded by ${esc(g.superseded.by)}` : ''}</span></div>
       <div class="rstages">${g.stages.map((s, i) => `${i ? '<span aria-hidden="true">→</span>' : ''}${stageChip(s)}`).join('')}</div>
       ${g.unwatched ? `<p class="runwatched">Not watched: ${g.unwatched.issues.map(esc).join(', ')} ${g.unwatched.issues.length === 1 ? 'has' : 'have'} a release check overdue by ${ago(g.unwatched.since)}. No watch follows ${g.unwatched.issues.length === 1 ? 'it' : 'them'}.</p>` : ''}
       ${relActs(g)}
@@ -1383,15 +1383,21 @@
   }
   // Releases shipped and checked leave the pad; shipped unchecked ones stay until checked or hidden.
   const HIDDEN_KEY = 'town.hiddenReleases';
-  const padRels = () => (RELEASES ?? []).filter((g) => g.status !== 'shipped' && !hiddenRels().has(g.key));
+  // Superseded ones (a newer release of the repo is in production) fold under a line; Show opens them.
+  let showSuperseded = false;
+  const padRels = () => (RELEASES ?? []).filter((g) => g.status !== 'shipped' && !hiddenRels().has(g.key) && (showSuperseded || !g.superseded));
   const hiddenRels = () => { try { return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]')); } catch { return new Set(); } };
   function renderReleases() {
     const el = $('rellist'); if (!el) return;
     if (RELEASES == null) { el.innerHTML = '<li class="empty">Loading…</li>'; return; }
     const hidden = hiddenRels();
     const shown = padRels();
-    const gone = RELEASES.length - shown.length;
+    const superseded = RELEASES.filter((g) => g.superseded && g.status !== 'shipped' && !hidden.has(g.key));
+    const gone = RELEASES.length - shown.length - (showSuperseded ? 0 : superseded.length);
+    const sup = superseded.length
+      ? `<li class="relhidden">${superseded.length} older release${superseded.length > 1 ? 's' : ''} not checked, superseded by a newer one in production (${esc(superseded.map((g) => g.tag).join(', '))}). <button type="button" class="linkish" data-relsup>${showSuperseded ? 'Fold them' : 'Show them'}</button></li>` : '';
     el.innerHTML = (shown.map((g) => releaseHtml(g)).join('') || '<li class="empty">Nothing on its way: every release is shipped and checked.</li>')
+      + sup
       + (gone ? `<li class="relhidden">${gone} shipped and checked${hidden.size ? ' or hidden' : ''} not shown.${hidden.size ? ' <button type="button" class="linkish" data-relunhide>Show hidden</button>' : ''}</li>` : '');
     const going = shown.filter((g) => !['unchecked', 'live'].includes(g.status));
     const c = $('relcount'); if (c) c.textContent = going.length ? `${going.length} on the way` : '';
@@ -1406,6 +1412,7 @@
   // Release buttons: run the action for each issue of the release, then read the pad again (the
   // server answers with its last copy while it refreshes, hence the second read).
   document.addEventListener('click', async (ev) => {
+    if (ev.target.closest('[data-relsup]')) { showSuperseded = !showSuperseded; renderReleases(); return; }
     const unhide = ev.target.closest('[data-relunhide]');
     if (unhide) { try { localStorage.removeItem(HIDDEN_KEY); } catch { /* private mode */ } renderReleases(); return; }
     const hide = ev.target.closest('[data-relhide]');

@@ -220,3 +220,18 @@ test('townReleases: a deploy issue-miner recorded is used as is; in production w
   assert.deepEqual(by.next.stages[0].deployed, { at: ago(50), url: 'rec4' });
   assert.equal(calls.filter((c) => /actions\/runs\?/.test(c) && /2026-12-14T10:59/.test(c)).length, 0, 'no runs asked for the recorded staging deploy');
 });
+
+test('markSuperseded: unchecked / live releases older than the repo\'s newest one in production fold away; the newest, other repos and active ones stay', async () => {
+  const { markSuperseded } = await import('../lib/town-releases.js');
+  const prod = (at) => [{ name: 'staging', deployed: { at } }, { name: 'production', deployed: { at } }];
+  const groups = markSuperseded([
+    { repo: 'o/my', kind: 'tag', tag: 'v1.138.1', status: 'shipped', at: ago(60), stages: prod(ago(55)) },
+    { repo: 'o/my', kind: 'tag', tag: 'v1.137.0', status: 'live', at: ago(200), stages: prod(ago(195)) },
+    { repo: 'o/my', kind: 'tag', tag: 'v1.127.0', status: 'unchecked', at: ago(900), stages: prod(ago(890)) },
+    { repo: 'o/my', kind: 'tag', tag: 'v1.126.0', status: 'watching', at: ago(1000), stages: prod(ago(990)) },
+    { repo: 'o/my', kind: 'next', tag: null, status: 'deploying', at: null, stages: [{ name: 'staging', deployed: null }, { name: 'production', deployed: null }] },
+    { repo: 'o/bk', kind: 'tag', tag: 'v2.143.0', status: 'unchecked', at: ago(300), stages: prod(ago(290)) },
+    { repo: 'o/bk', kind: 'tag', tag: 'v2.141.0', status: 'unchecked', at: ago(600), stages: prod(ago(590)) },
+  ]);
+  assert.deepEqual(groups.filter((g) => g.superseded).map((g) => [g.tag, g.superseded.by]), [['v1.137.0', 'v1.138.1'], ['v1.127.0', 'v1.138.1'], ['v2.141.0', 'v2.143.0']]);
+});

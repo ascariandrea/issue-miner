@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Release pad: an older release left "shipped, not checked" or "in production, not followed" folds away once a newer release of the same repo is in production (its deploy is superseded; a late check rarely tells anything). A line lists them with Show them / Fold them; shown, their chip says "superseded by vX". Releases being checked, failed or on their way always stay.
 - Release pad with automerged release PRs (several releases a day):
   - **Deploy times:** a release's deploys were looked for in the newest 100 workflow runs after its merge; on a busy repo that is only today's, so older releases all showed today's deploy. The lookup now pages back (from the merge to 3 days after it) to the first deploy, and uses issue-miner's own record of a deploy when it has one.
   - **"live":** a release GitHub shows in production that no issue-miner watch follows (its tracking never started, or it was dropped) is "in production, not followed", not "on the way". Its primary button is Look for deploys, which starts following the issue.
