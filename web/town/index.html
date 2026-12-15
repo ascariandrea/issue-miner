@@ -204,6 +204,11 @@ button.kpi:hover { border-color: var(--accent); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { font: 500 0.76rem var(--body); background: none; border: 0; padding: 3px 10px; color: var(--muted); cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.errs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.errs li { border-bottom: 1px dashed var(--line); padding-bottom: 8px; font-size: 0.84rem; }
+.errs .n { font: 600 0.8rem var(--mono); color: var(--bad); margin-right: 6px; }
+.errs .sig { font-weight: 600; overflow-wrap: anywhere; }
+.errs .meta { color: var(--muted); font-size: 0.76rem; margin-top: 2px; }
 .stages { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
 .stages th { text-align: left; font: 500 0.72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 .stages td { padding: 4px 6px; border-bottom: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
@@ -348,6 +353,9 @@ button.kpi:hover { border-color: var(--accent); }
     <section class="card" id="bystage"><div class="cardhead"><h2>By stage</h2><div class="seg" role="group" aria-label="Period"><button type="button" data-period="today" aria-pressed="true">Today</button><button type="button" data-period="week" aria-pressed="false">7 days</button></div></div>
           <table class="stages" id="stages"><thead><tr><th>Stage</th><th>Sessions</th><th>Spend</th><th>Median time</th></tr></thead><tbody></tbody></table>
           <p class="how" id="stagenote"></p></section>
+    <section class="card" id="errorscard"><div class="cardhead"><h2>Errors <span class="count" id="errcount"></span></h2></div>
+      <ul class="errs" id="errs"><li class="empty">Loading…</li></ul>
+      <p class="how">The last 7 days, by kind, newest first: failed stages and jobs, failed actions, crashes, errors in this page. <code>issue-miner errors</code> shows the details; <code>issue-miner errors ack "&lt;kind&gt;"</code> hides a fixed one until it happens again.</p></section>
   </div>
   </div>
 </div>
