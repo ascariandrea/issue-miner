@@ -9,12 +9,21 @@ import { resolve } from 'node:path';
  *   ~/.issue-miner              when installed as a package (npm i -g): the package folder is
  *                               replaced on every upgrade, so nothing of yours can live there.
  */
-export function resolveHome({ env = process.env, pkgRoot, home = homedir(), exists = existsSync } = {}) {
+export type HomeMode = 'env' | 'checkout' | 'installed';
+
+export interface HomeOptions {
+  env?: NodeJS.ProcessEnv;
+  pkgRoot: string;
+  home?: string;
+  exists?: (path: string) => boolean;
+}
+
+export function resolveHome({ env = process.env, pkgRoot, home = homedir(), exists = existsSync }: HomeOptions): { dir: string; mode: HomeMode } {
   if (env.ISSUE_MINER_HOME) return { dir: resolve(expandTilde(env.ISSUE_MINER_HOME, home)), mode: 'env' };
   if (exists(resolve(pkgRoot, '.git'))) return { dir: pkgRoot, mode: 'checkout' };
   return { dir: resolve(home, '.issue-miner'), mode: 'installed' };
 }
 
-function expandTilde(p, home) {
+function expandTilde(p: string, home: string): string {
   return p === '~' ? home : p.startsWith('~/') ? resolve(home, p.slice(2)) : p;
 }

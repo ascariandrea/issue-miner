@@ -4,13 +4,14 @@ import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import dotenv from 'dotenv';
 import { resolveHome } from './home.js';
+import type { State } from './states.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // The package root (package.json, web/, adapters/, the bin/ entry points): the nearest
 // package.json above this module, which runs from lib/ or, compiled, from dist/lib/.
-function packageRoot(dir) {
+function packageRoot(dir: string): string {
   for (let d = dir; ; d = dirname(d)) {
     if (existsSync(resolve(d, 'package.json'))) return d;
     if (dirname(d) === d) throw new Error(`no package.json above ${dir}`);
@@ -29,10 +30,102 @@ export const CONFIG_PATH = process.env.ISSUE_MINER_CONFIG ?? resolve(HOME_DIR, '
 // no such folder: config.json must name it (loadConfig says so).
 const DEFAULT_WORKSPACE_ROOT = HOME_MODE === 'checkout' ? resolve(PKG_ROOT, '..') : null;
 
-function readRawConfig() {
-  try { return JSON.parse(readFileSync(CONFIG_PATH, 'utf8')); }
+/** An agent CLI: how to start it, interactive and headless (config.json `agents`). */
+export interface AgentProfile {
+  bin: string;
+  args: string[];
+  headlessArgs: string[];
+  promptMode: 'positional' | 'flag' | 'stdin' | string;
+  promptFlag?: string;
+  /** "paperclip": the stage runs as a Paperclip issue (lib/paperclip.js). */
+  backend?: string;
+  model?: string;
+  [option: string]: unknown;
+}
+
+export interface ReleaseStageConfig {
+  name: string;
+  trigger?: 'merge' | 'release';
+  deployJob?: string;
+  workflows?: string[];
+  tagPattern?: string | null;
+  notes?: string | null;
+  deployTimeoutMin?: number;
+}
+
+/** Paperclip backend settings (lib/paperclip.js); passed through as they are. */
+export interface PaperclipConfig {
+  url?: string;
+  companyId?: string;
+  projects?: Record<string, string>;
+  issues?: string[];
+  pollSec?: number;
+  timeoutMin?: number;
+  loop?: unknown;
+  setup?: unknown;
+  [option: string]: unknown;
+}
+
+/** A per-repo map: { "<repo dir>": value, "*": default }. */
+export type PerRepo<T> = Record<string, T>;
+
+/**
+ * config.json as written: every field optional (loadConfig fills the defaults). The QA block
+ * also carries the QA adapter's own options, passed through untouched.
+ */
+export interface RawConfig {
+  workspaceRoot?: string;
+  githubOwner?: string;
+  teamKey?: string;
+  labelMap?: Record<string, string>;
+  fallbackDir?: string | null;
+  allowedStateTypes?: string[];
+  excludedStateNames?: string[];
+  maxConcurrent?: number;
+  maxFixRounds?: number;
+  fairSlots?: boolean;
+  stageMaxMin?: number;
+  onExitMaxMin?: number;
+  cleanup?: { enabled?: boolean; branches?: boolean; intervalMin?: number };
+  checks?: { enabled?: boolean; timeoutSec?: number; commands?: PerRepo<string[]>; install?: 'auto' | false | string | PerRepo<string> };
+  review?: { generatedPaths?: string[]; botAuthors?: string[]; fixNits?: boolean; final?: boolean; skills?: PerRepo<string[]> };
+  hooks?: { onExit?: string | null; onMerged?: string | null };
+  terminalApp?: string;
+  claudeBin?: string;
+  agents?: Record<string, Partial<AgentProfile>>;
+  defaultAgent?: string;
+  stageAgents?: Partial<Record<State, string>>;
+  paperclip?: PaperclipConfig | null;
+  resumeStarted?: { enabled?: boolean; stateNames?: string[]; idleHours?: number; scanEveryMin?: number };
+  triage?: { enabled?: boolean; autoClose?: boolean };
+  merge?: { enabled?: boolean; approvers?: string[]; method?: 'squash' | 'merge' | 'rebase'; qaVerdicts?: string[]; label?: string; okComment?: string; holdComment?: string };
+  usageGate?: { enabled?: boolean; fiveHour?: number; sevenDay?: number };
+  skipLabels?: string[];
+  blockers?: { doneStateNames?: string[] };
+  planGate?: { enabled?: boolean; approvalLabel?: string };
+  qa?: {
+    enabled?: boolean; adapter?: string; budgetUsd?: number; maxQaRounds?: number; provisionEnv?: boolean; maxEnvs?: number;
+    draftUntilPass?: boolean; lowValueSkip?: boolean; uiPaths?: PerRepo<string[]>; skipTestsOnly?: boolean; stallMin?: number;
+    reclaimIdleEnvs?: boolean; skipUnchanged?: boolean; report?: { enabled?: boolean };
+    [adapterOption: string]: unknown;
+  };
+  release?: { enabled?: boolean; repos?: string[]; stages?: ReleaseStageConfig[]; checksAt?: number[]; monitorSkill?: string; usesSlot?: boolean };
+  stacking?: { enabled?: boolean };
+  rebase?: { enabled?: boolean; pushNoVerify?: boolean };
+  jobs?: { replyBin?: string; replyModel?: string };
+  stageModels?: Partial<Record<State, string>>;
+  worktrees?: { enabled?: boolean; root?: string };
+  linearSync?: { enabled?: boolean; statusComment?: boolean; stateMap?: Partial<Record<State, string>> };
+  prReview?: { enabled?: boolean; repos?: string[]; ignoreAuthors?: string[]; requireLabel?: string | null; repoMap?: Record<string, string> };
+}
+
+function readRawConfig(): RawConfig {
+  try { return JSON.parse(readFileSync(CONFIG_PATH, 'utf8')) as RawConfig; }
   catch { return {}; }
 }
+
+/** A finite number from config, else the default. */
+const num = (v: unknown, def: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : def);
 
 // The folder (monorepo, or a directory of repos) issues are routed into: labelMap dirs
 // are relative to it and its .env is read. This tool lives outside it.
@@ -57,17 +150,19 @@ if (process.env.ISSUE_MINER_DOTENV !== '0') {
   dotenv.config({ path: resolve(HOME_DIR, '.env'), override: true, quiet: true });
 }
 
-function loadEnvKeys(path, accept) {
-  let parsed;
+function loadEnvKeys(path: string, accept: (key: string) => boolean): void {
+  let parsed: Record<string, string>;
   try { parsed = dotenv.parse(readFileSync(path)); } catch { return; }
   for (const [key, value] of Object.entries(parsed)) {
     if (accept(key) && process.env[key] === undefined) process.env[key] = value;
   }
 }
 
-const DEFAULT_AGENT_PROFILE = { bin: 'claude', args: [], headlessArgs: [], promptMode: 'positional' };
+const DEFAULT_AGENT_PROFILE: AgentProfile = { bin: 'claude', args: [], headlessArgs: [], promptMode: 'positional' };
 
-export function expandHome(p) {
+export function expandHome(p: string): string;
+export function expandHome(p: string | null | undefined): string | null | undefined;
+export function expandHome(p: string | null | undefined): string | null | undefined {
   return p && p.startsWith('~/') ? resolve(homedir(), p.slice(2)) : p;
 }
 
@@ -75,7 +170,7 @@ export function loadConfig() {
   if (!existsSync(CONFIG_PATH)) {
     throw new Error(`config not found at ${CONFIG_PATH} — run \`issue-miner init\` to create it (or set ISSUE_MINER_CONFIG / ISSUE_MINER_HOME)`);
   }
-  const cfg = JSON.parse(readFileSync(CONFIG_PATH, 'utf8'));
+  const cfg = JSON.parse(readFileSync(CONFIG_PATH, 'utf8')) as RawConfig;
   if (!WORKSPACE_SETTING) {
     throw new Error(`workspaceRoot is not set — add "workspaceRoot": "~/path/to/your/repos" to ${CONFIG_PATH}`);
   }
@@ -85,7 +180,7 @@ export function loadConfig() {
 
   // Back-compat: if config has only `claudeBin`, synthesize an agent profile.
   const claudeBinOverride = process.env.ISSUE_MINER_CLAUDE_BIN ?? cfg.claudeBin;
-  const agents = cfg.agents ?? {
+  const agents: Record<string, Partial<AgentProfile>> = cfg.agents ?? {
     claude: { ...DEFAULT_AGENT_PROFILE, bin: claudeBinOverride ?? 'claude' },
   };
   const defaultAgentName =
@@ -94,44 +189,44 @@ export function loadConfig() {
   if (!profile) {
     throw new Error(`Unknown agent profile "${defaultAgentName}". Known: ${Object.keys(agents).join(', ')}`);
   }
-  const agent = { name: defaultAgentName, ...DEFAULT_AGENT_PROFILE, ...profile };
+  const agent: AgentProfile & { name: string } = { name: defaultAgentName, ...DEFAULT_AGENT_PROFILE, ...profile };
 
   // Per-stage agent overrides, e.g. { "reviewing": "codex" } for a second opinion.
   const stageAgents = cfg.stageAgents ?? {};
   for (const [stage, name] of Object.entries(stageAgents)) {
-    if (!agents[name]) throw new Error(`stageAgents.${stage} → unknown agent profile "${name}"`);
+    if (!name || !agents[name]) throw new Error(`stageAgents.${stage} → unknown agent profile "${name}"`);
   }
 
   return {
     apiKey: process.env.LINEAR_API_KEY,
-    teamKey: cfg.teamKey,
-    labelMap: cfg.labelMap,
+    teamKey: cfg.teamKey ?? null,
+    labelMap: cfg.labelMap ?? {},
     fallbackDir: cfg.fallbackDir ?? null,
     allowedStateTypes: cfg.allowedStateTypes ?? ['unstarted', 'started'],
     excludedStateNames: cfg.excludedStateNames ?? [],
-    maxConcurrent: Number.isFinite(cfg.maxConcurrent) ? cfg.maxConcurrent : 1,
-    maxFixRounds: Number.isFinite(cfg.maxFixRounds) ? cfg.maxFixRounds : 2,
+    maxConcurrent: num(cfg.maxConcurrent, 1),
+    maxFixRounds: num(cfg.maxFixRounds, 2),
     // A stage that follows another (on exit, after QA, after triage) yields a freed slot to the
     // issue that has waited longest for one (lib/slots.js), instead of taking it straight back.
     fairSlots: cfg.fairSlots ?? true,
     // An agent stage alive for longer than this (minutes) is flagged once by the supervisor: a
     // command it ran may hang (0 = off).
-    stageMaxMin: Number.isFinite(cfg.stageMaxMin) ? cfg.stageMaxMin : 60,
-    onExitMaxMin: Number.isFinite(cfg.onExitMaxMin) ? cfg.onExitMaxMin : 30,
+    stageMaxMin: num(cfg.stageMaxMin, 60),
+    onExitMaxMin: num(cfg.onExitMaxMin, 30),
     // After an issue is finished (merged, released, closed, done, aborted): remove its
     // worktrees (uncommitted changes stashed), its merged local branch and the QA env
     // issue-miner created (lib/cleanup.js). On merge, in reconcile, and every intervalMin in watch.
     cleanup: {
       enabled: cfg.cleanup?.enabled ?? true,
       branches: cfg.cleanup?.branches ?? true,
-      intervalMin: Number.isFinite(cfg.cleanup?.intervalMin) ? cfg.cleanup.intervalMin : 60,
+      intervalMin: num(cfg.cleanup?.intervalMin, 60),
     },
     // Deterministic checks before any LLM review (lib/checks.js): issue-miner runs them after a
     // coding / fixing session; a failure goes back to fixing, a pass tells the reviewer not to
     // re-run them. commands: { "<repo dir>": ["pnpm lint", "pnpm test"], "*": [...] }.
     checks: {
       enabled: cfg.checks?.enabled ?? true,
-      timeoutSec: Number.isFinite(cfg.checks?.timeoutSec) ? cfg.checks.timeoutSec : 900,
+      timeoutSec: num(cfg.checks?.timeoutSec, 900),
       commands: cfg.checks?.commands ?? {},
       // Install the worktree's dependencies before the checks: "auto" (from the lockfile),
       // false, a command, or { "<repo dir>": cmd, "*": cmd }.
@@ -216,10 +311,10 @@ export function loadConfig() {
       enabled: cfg.qa?.enabled ?? false,
       adapter: cfg.qa?.adapter ?? 'command',
       budgetUsd: cfg.qa?.budgetUsd ?? 20,
-      maxQaRounds: Number.isFinite(cfg.qa?.maxQaRounds) ? cfg.qa.maxQaRounds : 1,
+      maxQaRounds: num(cfg.qa?.maxQaRounds, 1),
       // Envs the adapter creates for PRs (adapters with supportsEnvs); deleted on merge/close.
       provisionEnv: cfg.qa?.provisionEnv ?? false,
-      maxEnvs: Number.isFinite(cfg.qa?.maxEnvs) ? cfg.qa.maxEnvs : 2,
+      maxEnvs: num(cfg.qa?.maxEnvs, 2),
       // Open the PR as a draft and mark it ready for review only once E2E QA passes (or QA
       // has nothing to test); any other outcome leaves it a draft for a person.
       draftUntilPass: cfg.qa?.draftUntilPass ?? true,
@@ -232,7 +327,7 @@ export function loadConfig() {
       // A PR that changes only tests / docs skips QA without a briefing session.
       skipTestsOnly: cfg.qa?.skipTestsOnly ?? true,
       // A QA run with no output for this long is flagged by the supervisor (left running; 0 = off).
-      stallMin: Number.isFinite(cfg.qa?.stallMin) ? cfg.qa.stallMin : 60,
+      stallMin: num(cfg.qa?.stallMin, 60),
       // At the cap, delete the env of an issue whose QA already finished (idle, waiting on
       // a person) to make room, oldest first. Jobs' envs and issues in QA are never touched.
       reclaimIdleEnvs: cfg.qa?.reclaimIdleEnvs ?? true,
@@ -254,9 +349,9 @@ export function loadConfig() {
       stages: (cfg.release?.stages ?? [
         { name: 'staging', trigger: 'merge', deployJob: 'deploy-staging' },
         { name: 'production', trigger: 'release', deployJob: 'deploy-production' },
-      ]).map((s) => ({
+      ] as ReleaseStageConfig[]).map((s) => ({
         name: s.name,
-        trigger: s.trigger === 'release' ? 'release' : 'merge',
+        trigger: (s.trigger === 'release' ? 'release' : 'merge') as 'merge' | 'release',
         deployJob: s.deployJob ?? `deploy-${s.name}`,
         workflows: s.workflows ?? [],
         tagPattern: s.tagPattern ?? null,
