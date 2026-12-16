@@ -1,2 +1,3 @@
-# After a pull: install what changed and rebuild dist/ (prepare), since bin/ runs the compiled code.
-pnpm -s install --frozen-lockfile --prefer-offline
+# After a pull: install what changed, then rebuild dist/ (bin/ runs the compiled code).
+# pnpm install builds only when dependencies changed (prepare), so build explicitly too.
+pnpm -s install --frozen-lockfile --prefer-offline && pnpm -s build
