@@ -1048,10 +1048,11 @@
         ${s.verdict ? `<dt>Last QA</dt><dd>${esc(s.verdict)}</dd>` : ''}
         ${s.paused ? '<dt>Paused</dt><dd>yes, by hand</dd>' : ''}
       </dl>
-      <div class="links">${links(details.get(selected))}<a href="#" data-log="${esc(selected)}" onclick="return false">Latest log</a></div>
+      <div class="links">${links(details.get(selected))}<a href="#" data-log="${esc(selected)}" onclick="return false">Latest log</a>${details.get(selected)?.qaLog ? `<a href="#" data-log="${esc(selected)}" data-logqa onclick="return false">QA log</a>` : ''}</div>
       ${TOKEN ? `<div class="acts">${btns(selected)}</div>` : ''}
-      <pre class="log" hidden></pre>
+      <pre class="log" data-for="${esc(selected)}" hidden></pre>
       <ol class="mini">${mine.map((e) => `<li><time>${hhmm(e.ms)}</time><span>${describe(e)}</span></li>`).join('')}</ol>`;
+    paintLog();
     if (!details.has(selected)) loadDetails(selected).then(() => { lastSel = null; renderPanel(true); });
     else renderSteer();
   }
@@ -1135,12 +1136,50 @@
     const l = ev.target.closest('[data-log]'); if (l) showLog(l.dataset.log, l);
     if (ev.target.closest('[data-close]')) closePop();
   });
-  async function showLog(id, el) {
-    const box = el.closest('.pop, .card')?.querySelector('.log'); if (!box) return;
-    if (!box.hidden) { box.hidden = true; return; }
-    box.hidden = false; box.textContent = 'Loading…';
-    try { const r = await (await fetch(`api/log/${encodeURIComponent(id)}`, { cache: 'no-store' })).json(); box.textContent = (r.lines ?? []).slice(-30).join('\n') || 'No log yet.'; box.scrollTop = box.scrollHeight; } catch (err) { box.textContent = err.message; }
+  // The open log (one at a time): shown in its card's box and read again every few seconds while
+  // it stays open, so a running stage or QA can be followed. A card re-rendered (live updates)
+  // gets the box back from openLog.
+  const LOG_EVERY_MS = 4000;
+  let openLog = null; // { id, qa, lines, timer }
+  const logBox = (id) => [...document.querySelectorAll('pre.log')].find((b) => b.dataset.for === id) ?? null;
+  function paintLog() {
+    const box = openLog && logBox(openLog.id); if (!box) return;
+    // Follow the end, unless the reader scrolled up to read.
+    const atEnd = box.hidden || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+    box.hidden = false;
+    box.dataset.kind = openLog.qa ? 'qa' : 'stage';
+    box.textContent = openLog.lines == null ? 'Loading…' : (openLog.lines.join('\n').trim() || (openLog.qa ? 'No QA log yet.' : 'No log yet.'));
+    if (atEnd) box.scrollTop = box.scrollHeight;
   }
+  async function readLog() {
+    const o = openLog; if (!o) return;
+    if (!logBox(o.id)) { closeLog(); return; } // its card is gone (another issue picked, popup closed)
+    try {
+      const r = await (await fetch(`api/log/${encodeURIComponent(o.id)}${o.qa ? '?qa=1' : ''}`, { cache: 'no-store' })).json();
+      if (openLog !== o) return;
+      o.lines = (r.lines ?? []).slice(o.qa ? -400 : -60);
+    } catch (err) {
+      if (openLog !== o) return;
+      o.lines = [`log unavailable: ${err.message}`];
+    }
+    paintLog();
+  }
+  function closeLog() {
+    if (!openLog) return;
+    clearInterval(openLog.timer);
+    const box = logBox(openLog.id); if (box) box.hidden = true;
+    openLog = null;
+  }
+  function showLog(id, el) {
+    const qa = el.hasAttribute('data-logqa');
+    // The same link again closes it; the other link of the card switches to that log.
+    if (openLog && openLog.id === id && openLog.qa === qa) { closeLog(); return; }
+    closeLog();
+    openLog = { id, qa, lines: null, timer: setInterval(() => { if (!document.hidden) readLog(); }, LOG_EVERY_MS) };
+    paintLog();
+    readLog();
+  }
+
 
   // ---- steer: your note to the agents, moving an issue between stages, dismissing ----------
   const drafts = new Map(); // id -> unsent note
@@ -1256,9 +1295,9 @@
         ${releaseLine(d) ? `<p>Release: ${releaseLine(d)}</p>` : ''}
         ${d?.qa ? `<p class="muted">Last QA: ${esc(d.qa.verdict)}</p>` : ''}
         ${d?.awaitingSlot && !d?.running ? `<p class="muted">Waits for a free session slot; watch starts ${esc(d.state)} then.</p>` : ''}
-        <div class="links">${links(d)}<a href="#" data-log="${esc(w.id)}" onclick="return false">Latest log</a></div>
+        <div class="links">${links(d)}<a href="#" data-log="${esc(w.id)}" onclick="return false">Latest log</a>${d?.qaLog ? `<a href="#" data-log="${esc(w.id)}" data-logqa onclick="return false">QA log</a>` : ''}</div>
         ${TOKEN ? `<div class="acts">${btns(w.id)}</div>` : ''}
-        <pre class="log" hidden></pre>`;
+        <pre class="log" data-for="${esc(w.id)}" hidden></pre>`;
     } else if (w.kind === 'agent') {
       const mins = w.at ? Math.round((curT - w.at) / 60000) : 0;
       html = `<h3><span class="cap" style="background:var(${agentInfo(w.agent).tok})"></span>${esc(agentInfo(w.agent).long)}</h3>
@@ -1274,6 +1313,7 @@
     }
     pop.innerHTML = `<button type="button" class="x" data-close aria-label="Close">×</button>${html}`;
     pop.hidden = false;
+    paintLog();
     const vw = pop.parentElement.clientWidth, vh = pop.parentElement.clientHeight;
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
     pop.style.left = `${Math.max(8, Math.min(vw - pw - 8, popAt.x + 16))}px`;

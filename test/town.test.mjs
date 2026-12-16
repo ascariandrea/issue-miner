@@ -300,3 +300,27 @@ test('close() does not hang on a page left open: its live stream and keep-alive 
   await streamEnded;
   agent.destroy();
 });
+
+test('QA log: /api/log/<ID>?qa=1 reads `logs <ID> --qa`; issue details say when there is one', async () => {
+  const path = join(state, 'ev-qalog.jsonl');
+  writeFileSync(path, '');
+  const ran = [];
+  const run = async (args) => { ran.push(args); return { code: 0, out: Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n') }; };
+  const lifecycle = {
+    'ENG-7': { state: 'qa-running', title: 'QA now', qaEnv: { name: 'eng-7', logPath: '/tmp/x.log' } },
+    'ENG-8': { state: 'coding', title: 'No QA yet' },
+  };
+  const server = await startTownServer({ port: 0, path, lifecycle, run });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const qa = await (await fetch(`${base}/api/log/ENG-7?qa=1`)).json();
+    assert.deepEqual(ran.at(-1), ['logs', 'ENG-7', '--qa']);
+    assert.equal(qa.lines.length, 400);
+    assert.equal(qa.lines.at(-1), 'line 499');
+    const stage = await (await fetch(`${base}/api/log/ENG-7`)).json();
+    assert.deepEqual(ran.at(-1), ['logs', 'ENG-7']);
+    assert.equal(stage.lines.length, 80);
+    assert.equal((await (await fetch(`${base}/api/issue/ENG-7`)).json()).qaLog, true);
+    assert.equal((await (await fetch(`${base}/api/issue/ENG-8`)).json()).qaLog, false);
+  } finally { server.close(); }
+});
