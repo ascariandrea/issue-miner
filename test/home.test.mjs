@@ -49,11 +49,19 @@ test('init creates config.json, .env (0600) and state/ in the home, keeps what i
   rmSync(root, { recursive: true, force: true });
 });
 
+test('jobPath: the running node first; per-shell and session folders and duplicates dropped', async () => {
+  const { jobPath } = await import('../dist/lib/commands/init.js');
+  const path = ['/Users/me/.claude/guard/abc', '/Users/me/.local/state/fnm_multishells/123_456/bin', '/opt/homebrew/bin', '/usr/bin', '/opt/homebrew/bin', '/var/folders/x/T/y', ''].join(':');
+  assert.equal(jobPath(path, '/Users/me/.local/share/fnm/node-versions/v24/installation/bin'), '/Users/me/.local/share/fnm/node-versions/v24/installation/bin:/opt/homebrew/bin:/usr/bin');
+});
+
 test('init --launchd renders the plist with the package, the home and PATH; no placeholder left', async () => {
   const { renderPlist } = await import('../dist/lib/commands/init.js');
   const xml = renderPlist({ pkgRoot: '/opt/pkg', home: '/Users/me/.issue-miner', path: '/usr/bin:/bin' });
   assert.match(xml, /<string>\/opt\/pkg\/bin\/issue-miner\.js<\/string>/);
   assert.match(xml, /<key>ISSUE_MINER_HOME<\/key>\s*<string>\/Users\/me\/\.issue-miner<\/string>/);
-  assert.match(xml, /<string>\/Users\/me\/\.issue-miner\/state\/watch\.log<\/string>/);
+  assert.match(xml, /<string>\/Users\/me\/\.issue-miner\/state\/up\.log<\/string>/);
+  assert.match(xml, /<string>bin\/issue-miner\.js<\/string>|issue-miner\.js<\/string>\s*<string>up<\/string>/);
+  assert.match(xml, /<string>dev\.issue-miner<\/string>/);
   assert.doesNotMatch(xml, /\{\{/);
 });
