@@ -58,7 +58,7 @@ Each stage runs in a fresh [Claude Code](https://claude.com/claude-code) session
 
 ```bash
 git clone https://github.com/ascariandrea/issue-miner.git
-cd issue-miner && pnpm install
+cd issue-miner && pnpm install   # also builds dist/ (TypeScript → JS)
 
 # creates config.json, .env and state/ here (installed as a package: in ~/.issue-miner)
 node bin/issue-miner.js init
@@ -361,8 +361,10 @@ Runtime state lives in `state/` in your home folder (gitignored in a clone): `qu
 
 ```bash
 pnpm install
-pnpm test      # offline e2e + unit tests: fake agent / gh / QA run against temp git repos
-pnpm dev       # TUI with --watch
+pnpm build     # compile lib/, tui/, adapters/command/ into dist/ (bin/ runs dist/)
+pnpm typecheck # tsc on the .ts files
+pnpm test      # build, then offline e2e + unit tests: fake agent / gh / QA run against temp git repos
+pnpm dev       # rebuild dist/ on every change
 ```
 
 The e2e tests never talk to Linear or GitHub. See [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeStats, formatStats } from '../lib/stats.js';
+import { computeStats, formatStats } from '../dist/lib/stats.js';
 
 const lifecycle = {
   'ENG-1': { repoTop: '/w/api', history: [

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findDrift, sessionResult } from '../lib/supervisor.js';
+import { findDrift, sessionResult } from '../dist/lib/supervisor.js';
 import { setup, waitFor, removeRoot } from './helpers/e2e.mjs';
 
 const now = Date.parse('2026-01-01T12:00:00Z');
@@ -85,7 +85,7 @@ test('drift: an agent stage alive far longer than stageMaxMin is flagged once', 
   assert.match(d[0].reason, /fixing session has run for 75m/);
   assert.deepEqual(findDrift({ A: { ...lc, session: { ...lc.session, longFlagged: true } } }, { agentStages, now, alive: () => true }), []);
   assert.deepEqual(findDrift({ A: lc }, { agentStages, now, alive: () => true, stageMaxMin: 0 }), [], '0 = off');
-  const { unattendedLine } = await import('../lib/prompt.js');
+  const { unattendedLine } = await import('../dist/lib/prompt.js');
   assert.match(unattendedLine({ unattended: true }), /never wait in a loop on `pgrep -f <pattern>`/);
   assert.match(unattendedLine({ unattended: true }), /timeout 600/);
 });

@@ -1,7 +1,7 @@
 // Reconcile catching up on a release nobody followed: a deploy past its checks window passes unchecked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pastChecksWindow, CATCH_UP_GRACE_MIN, enterStage } from '../lib/release.js';
+import { pastChecksWindow, CATCH_UP_GRACE_MIN, enterStage } from '../dist/lib/release.js';
 
 test('pastChecksWindow: past the last check + grace only', () => {
   const now = Date.parse('2026-11-30T16:00:00Z');
@@ -18,7 +18,7 @@ test('enterStage resets checksSkipped for the next stage', () => {
 });
 
 test('describeRelease: next check in local time, "due now" once overdue', async () => {
-  const { describeRelease } = await import('../lib/release.js');
+  const { describeRelease } = await import('../dist/lib/release.js');
   const rel = { stage: 'production', tag: 'v1.106.0', phase: 'monitor', checks: [{}], nextCheckAt: '2026-11-30T15:58:07.000Z' };
   const cfg = { release: { checksAt: [0, 30] } };
   assert.equal(describeRelease(rel, cfg, Date.parse('2026-11-30T16:12:00Z')), 'production · v1.106.0 · check 2/2 due now');

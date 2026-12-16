@@ -1,7 +1,7 @@
 // A PR is an issue's own by its title, head branch or a closing keyword, never a bare mention.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prBelongsTo } from '../lib/gh.js';
+import { prBelongsTo } from '../dist/lib/gh.js';
 
 test('prBelongsTo: title, branch or closing keyword; not a mention in another PR body', () => {
   const id = 'ENG-1234';

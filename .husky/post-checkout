@@ -1,0 +1,2 @@
+# Rebuild dist/ after a branch switch (not a file checkout): bin/ runs the compiled code.
+[ "$3" = "1" ] && pnpm -s build || true

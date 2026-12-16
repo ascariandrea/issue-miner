@@ -9,7 +9,7 @@ const state = mkdtempSync(join(tmpdir(), 'issue-miner-usage-'));
 const statusbar = mkdtempSync(join(tmpdir(), 'issue-miner-statusbar-'));
 process.env.ISSUE_MINER_STATE_DIR = state;
 process.env.ISSUE_MINER_STATUSBAR_CACHE = statusbar;
-const { readUsage, usageParts, usageTone } = await import('../lib/usage.js');
+const { readUsage, usageParts, usageTone } = await import('../dist/lib/usage.js');
 
 const NOW = 1_800_000_000_000;
 const event = (five, seven, status = 'allowed') => `${JSON.stringify({
@@ -61,7 +61,7 @@ test('the claude-statusbar cache wins when it is fresher; a window past its rese
 });
 
 test('usageGate: holds at the thresholds or on a rejected window, says until when; no data or disabled → go', async () => {
-  const { usageGate } = await import('../lib/usage.js');
+  const { usageGate } = await import('../dist/lib/usage.js');
   const cfg = { enabled: true, fiveHour: 90, sevenDay: 95 };
   const w = (pct, status = 'allowed') => ({ pct, resetsAt: NOW / 1000 + 3600, status });
   assert.equal(usageGate(cfg, { usage: null, now: NOW }), null);
@@ -75,7 +75,7 @@ test('usageGate: holds at the thresholds or on a rejected window, says until whe
 });
 
 test('usage override (TUI U): skips the thresholds until it expires, never a rejected window', async () => {
-  const { usageGate, setUsageOverride, readUsageOverride, clearUsageOverride } = await import('../lib/usage.js');
+  const { usageGate, setUsageOverride, readUsageOverride, clearUsageOverride } = await import('../dist/lib/usage.js');
   const cfg = { enabled: true, fiveHour: 90, sevenDay: 95 };
   const w = (pct, status = 'allowed') => ({ pct, resetsAt: NOW / 1000 + 3600, status });
   const over = { fiveHour: w(93), sevenDay: w(10) };

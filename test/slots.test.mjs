@@ -2,7 +2,7 @@
 // watch says why an issue it follows is not moving.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { slotWaiters, yieldTarget, waitedSince, lifecycleWaitReason, YIELDING_TAGS } from '../lib/slots.js';
+import { slotWaiters, yieldTarget, waitedSince, lifecycleWaitReason, YIELDING_TAGS } from '../dist/lib/slots.js';
 
 const STAGES = new Set(['coding', 'reviewing', 'fixing', 'release-monitoring']);
 const lc = (state, since, extra = {}) => ({ state, awaitingSlot: true, awaitingSince: since, ...extra });

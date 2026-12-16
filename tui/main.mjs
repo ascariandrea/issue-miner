@@ -6,7 +6,7 @@
 import React from 'react';
 import { render } from 'ink';
 import htm from 'htm';
-import { App } from '../tui/App.mjs';
+import { App } from './App.mjs';
 
 const html = htm.bind(React.createElement);
 

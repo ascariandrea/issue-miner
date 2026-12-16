@@ -2,8 +2,8 @@
 // review prompts carry the rubric instead of delegating to a coding sub-agent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewBlocks, fixableIssues, humanIssues } from '../lib/reviews.js';
-import { buildReviewPrompt, buildJobReviewPrompt } from '../lib/prompt.js';
+import { reviewBlocks, fixableIssues, humanIssues } from '../dist/lib/reviews.js';
+import { buildReviewPrompt, buildJobReviewPrompt } from '../dist/lib/prompt.js';
 
 test('reviewBlocks: blocking and should-fix get a fix round, nits and needs-a-person do not', () => {
   assert.equal(reviewBlocks(null), true);

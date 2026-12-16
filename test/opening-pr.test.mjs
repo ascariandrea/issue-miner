@@ -18,11 +18,11 @@ mkdirSync(join(workspace, 'my', '.claude', 'skills', 'wr-pr'), { recursive: true
 writeFileSync(join(workspace, 'my', '.claude', 'skills', 'wr-pr', 'SKILL.md'), '');
 mkdirSync(join(workspace, 'payments', '.git'), { recursive: true });
 
-const { prUrlsIn } = await import('../lib/gh.js');
-const { sessionResultText } = await import('../lib/session-log.js');
-const { routeIssue } = await import('../lib/router.js');
-const { findRepoPrSkill } = await import('../lib/stages.js');
-const { buildOpeningPrPrompt } = await import('../lib/prompt.js');
+const { prUrlsIn } = await import('../dist/lib/gh.js');
+const { sessionResultText } = await import('../dist/lib/session-log.js');
+const { routeIssue } = await import('../dist/lib/router.js');
+const { findRepoPrSkill } = await import('../dist/lib/stages.js');
+const { buildOpeningPrPrompt } = await import('../dist/lib/prompt.js');
 
 test('the PR URL comes from the session result, last mention first', () => {
   const log = join(workspace, 'session.log');

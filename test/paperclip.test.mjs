@@ -1,7 +1,7 @@
 // Paperclip backend: the pure parts (document keys, state paths, task prompt, exit codes).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTaskPrompt, docKeyFor, fileContentFromDoc, rcForStatus, repoSlugFromRemote, statePathsIn } from '../lib/paperclip.js';
+import { buildTaskPrompt, docKeyFor, fileContentFromDoc, rcForStatus, repoSlugFromRemote, statePathsIn } from '../dist/lib/paperclip.js';
 
 test('docKeyFor: a valid Paperclip document key, stable and bounded', () => {
   const re = /^[a-z][a-z0-9_-]{0,79}$/;
@@ -81,8 +81,8 @@ test('fileContentFromDoc: strips one code fence around JSON, leaves other files 
 });
 
 test('paperclipAllowed and agentForStage: the allowlist gates Paperclip profiles, others stay local', async () => {
-  const { paperclipAllowed } = await import('../lib/paperclip.js');
-  const { agentForStage } = await import('../lib/stages.js');
+  const { paperclipAllowed } = await import('../dist/lib/paperclip.js');
+  const { agentForStage } = await import('../dist/lib/stages.js');
   const cfg = {
     agent: { name: 'claude', bin: 'claude', args: [] },
     agents: { claude: { bin: 'claude', args: [] }, pcFse: { backend: 'paperclip', agentId: 'a-1' } },
@@ -102,7 +102,7 @@ test('paperclipAllowed and agentForStage: the allowlist gates Paperclip profiles
 });
 
 test('runLogChunks: stdout chunks only, partial records skipped', async () => {
-  const { runLogChunks } = await import('../lib/paperclip.js');
+  const { runLogChunks } = await import('../dist/lib/paperclip.js');
   const content = [
     JSON.stringify({ ts: 't', stream: 'stdout', chunk: '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"wr-review"}}]}}\n' }),
     JSON.stringify({ ts: 't', stream: 'stderr', chunk: 'noise' }),
@@ -110,7 +110,7 @@ test('runLogChunks: stdout chunks only, partial records skipped', async () => {
   ].join('\n');
   const chunks = runLogChunks(content);
   assert.equal(chunks.length, 1);
-  const { skillsCalled } = await import('../lib/review-skills.js');
+  const { skillsCalled } = await import('../dist/lib/review-skills.js');
   const { writeFileSync, mkdtempSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
@@ -121,7 +121,7 @@ test('runLogChunks: stdout chunks only, partial records skipped', async () => {
 });
 
 test('resolveProfile keeps a Paperclip profile (no bin) instead of falling back to claude', async () => {
-  const { resolveProfile } = await import('../lib/spawner.js');
+  const { resolveProfile } = await import('../dist/lib/spawner.js');
   const pc = { name: 'pcFse', backend: 'paperclip', agentId: 'a-1' };
   assert.equal(resolveProfile({ agent: pc }).backend, 'paperclip');
   assert.equal(resolveProfile({ agent: pc, claudeBin: 'claude' }).agentId, 'a-1');
@@ -129,7 +129,7 @@ test('resolveProfile keeps a Paperclip profile (no bin) instead of falling back 
 });
 
 test('runsCost: sums usageJson costs over runs, null when none report one', async () => {
-  const { runsCost } = await import('../lib/paperclip.js');
+  const { runsCost } = await import('../dist/lib/paperclip.js');
   assert.equal(runsCost([{ usageJson: { total_cost_usd: 0.25 } }, { usageJson: { costUsd: 0.5 } }, { usageJson: null }]), 0.75);
   assert.equal(runsCost([{ usageJson: {} }, {}]), null);
   assert.equal(runsCost(undefined), null);

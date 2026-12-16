@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { KEYMAP, MOVED, keyGroups, footerKeys, panelRows, panelHeight, columnWidth, LIFECYCLE_TAB, QUEUE_TAB } from '../tui/keys.mjs';
+import { KEYMAP, MOVED, keyGroups, footerKeys, panelRows, panelHeight, columnWidth, LIFECYCLE_TAB, QUEUE_TAB } from '../dist/tui/keys.mjs';
 
 const tokens = (e) => e.k.split(' ').filter((t) => /^[\w<>?]$/.test(t));
 

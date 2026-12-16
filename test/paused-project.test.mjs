@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.ISSUE_MINER_STATE_DIR = mkdtempSync(join(tmpdir(), 'issue-miner-paused-'));
-const { pickLaunchable } = await import('../lib/scheduler.js');
-const { takeNext } = await import('../lib/queue.js');
+const { pickLaunchable } = await import('../dist/lib/scheduler.js');
+const { takeNext } = await import('../dist/lib/queue.js');
 
 const item = (identifier, status, priority = 2, statusName = null) => ({
   identifier, priority, projectRel: `repo/${identifier}`, enqueuedAt: '2026-11-18T10:00:00Z',

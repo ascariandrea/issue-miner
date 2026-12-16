@@ -9,7 +9,7 @@ const state = mkdtempSync(join(tmpdir(), 'issue-miner-costs-'));
 const runs = mkdtempSync(join(tmpdir(), 'issue-miner-costs-runs-'));
 process.env.ISSUE_MINER_STATE_DIR = state;
 process.env.ISSUE_MINER_QA_RUNS_DIR = runs;
-const { issueCost, costByStage, formatCost, logCost } = await import('../lib/costs.js');
+const { issueCost, costByStage, formatCost, logCost } = await import('../dist/lib/costs.js');
 
 mkdirSync(join(state, 'logs'), { recursive: true });
 mkdirSync(join(state, 'qa'), { recursive: true });

@@ -13,7 +13,7 @@ const state = mkdtempSync(join(tmpdir(), 'issue-miner-qa-tests-'));
 const runs = mkdtempSync(join(tmpdir(), 'issue-miner-qa-runs-'));
 process.env.ISSUE_MINER_STATE_DIR = state;
 process.env.ISSUE_MINER_QA_RUNS_DIR = runs;
-const { parsePlaywrightOutput, syncQaTests, formatTestCounts } = await import('../lib/qa-tests.js');
+const { parsePlaywrightOutput, syncQaTests, formatTestCounts } = await import('../dist/lib/qa-tests.js');
 
 const results = readFileSync(FIXTURE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
   .flatMap((e) => e.message.content).filter((b) => b.type === 'tool_result').map((b) => b.content);

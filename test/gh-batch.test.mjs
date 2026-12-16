@@ -2,7 +2,7 @@
 // shape `gh pr view --json` gives, read by findPrForIssue; a failed query falls back per PR.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prBatchQuery, ghShapeFromGraphql, primePrCache, clearPrCache } from '../lib/gh.js';
+import { prBatchQuery, ghShapeFromGraphql, primePrCache, clearPrCache } from '../dist/lib/gh.js';
 
 const node = {
   url: 'https://github.com/acme/api/pull/7', state: 'OPEN', isDraft: true, headRefName: 'feature/eng-1', headRefOid: 'abc',

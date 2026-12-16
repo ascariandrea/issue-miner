@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { prsInNotes, townReleases, makeReleaseCache, githubDeploy } = await import('../lib/town-releases.js');
+const { prsInNotes, townReleases, makeReleaseCache, githubDeploy } = await import('../dist/lib/town-releases.js');
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0);
 const ago = (min) => new Date(NOW - min * 60_000).toISOString();
@@ -222,7 +222,7 @@ test('townReleases: a deploy issue-miner recorded is used as is; in production w
 });
 
 test('markSuperseded: unchecked / live releases older than the repo\'s newest one in production fold away; the newest, other repos and active ones stay', async () => {
-  const { markSuperseded } = await import('../lib/town-releases.js');
+  const { markSuperseded } = await import('../dist/lib/town-releases.js');
   const prod = (at) => [{ name: 'staging', deployed: { at } }, { name: 'production', deployed: { at } }];
   const groups = markSuperseded([
     { repo: 'o/my', kind: 'tag', tag: 'v1.138.1', status: 'shipped', at: ago(60), stages: prod(ago(55)) },

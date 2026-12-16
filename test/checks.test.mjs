@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkCommands, runChecks, checkFindings, describeChecks, checksPassedLines, installCommand } from '../lib/checks.js';
-import { buildReviewPrompt, buildReReviewPrompt } from '../lib/prompt.js';
+import { checkCommands, runChecks, checkFindings, describeChecks, checksPassedLines, installCommand } from '../dist/lib/checks.js';
+import { buildReviewPrompt, buildReReviewPrompt } from '../dist/lib/prompt.js';
 import { setup, waitFor, sh, removeRoot } from './helpers/e2e.mjs';
 
 test('checks: per-repo commands, "*" fallback, off when disabled', () => {

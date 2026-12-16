@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { classifyChecks, ciGate, writeCiFinding, prChecks, runIdOf } from '../lib/ci-gate.js';
+import { classifyChecks, ciGate, writeCiFinding, prChecks, runIdOf } from '../dist/lib/ci-gate.js';
 
 const ok = (name = 'test') => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' });
 const bad = (name = 'test', url = 'https://github.com/acme/demo/actions/runs/9/job/1') => ({ name, status: 'COMPLETED', conclusion: 'FAILURE', url });
