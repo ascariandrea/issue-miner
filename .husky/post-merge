@@ -1,2 +1,2 @@
-# Rebuild dist/ after a pull or a branch switch: bin/ runs the compiled code.
-pnpm -s build
+# After a pull: install what changed and rebuild dist/ (prepare), since bin/ runs the compiled code.
+pnpm -s install --frozen-lockfile --prefer-offline
