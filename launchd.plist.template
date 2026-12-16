@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>dev.issue-miner.watch</string>
+  <string>dev.issue-miner</string>
   <key>ProgramArguments</key>
   <array>
     <string>/usr/bin/env</string>
     <string>node</string>
     <string>{{ISSUE_MINER}}/bin/issue-miner.js</string>
-    <string>watch</string>
+    <string>up</string>
   </array>
   <key>WorkingDirectory</key>
   <string>{{ISSUE_MINER_HOME}}</string>
@@ -27,8 +27,8 @@
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>{{ISSUE_MINER_HOME}}/state/watch.log</string>
+  <string>{{ISSUE_MINER_HOME}}/state/up.log</string>
   <key>StandardErrorPath</key>
-  <string>{{ISSUE_MINER_HOME}}/state/watch.log</string>
+  <string>{{ISSUE_MINER_HOME}}/state/up.log</string>
 </dict>
 </plist>

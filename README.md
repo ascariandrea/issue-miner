@@ -96,14 +96,15 @@ Every stage is a Claude Code session, so an issue costs what its sessions cost: 
 
 Optionally put it on your `PATH`: `ln -sf "$PWD/bin/issue-miner.js" ~/.local/bin/issue-miner`.
 
-To run it in the background on macOS (survives the shell; pauses while the laptop sleeps):
+To run it in the background on macOS: `issue-miner up` (the town and `watch`) started at login and restarted if it stops; it pauses while the laptop sleeps. Its output goes to `state/up.log`. The job's PATH is your shell's when you ran `init --launchd`, with the running `node` first: after switching Node version (fnm, nvm), run `init --launchd --force` again.
 
 ```bash
-node bin/issue-miner.js init --launchd    # writes ~/Library/LaunchAgents/dev.issue-miner.watch.plist
-launchctl load ~/Library/LaunchAgents/dev.issue-miner.watch.plist
+node bin/issue-miner.js init --launchd    # writes ~/Library/LaunchAgents/dev.issue-miner.plist
+launchctl load ~/Library/LaunchAgents/dev.issue-miner.plist
+launchctl unload ~/Library/LaunchAgents/dev.issue-miner.plist   # to stop it (a plain kill is restarted)
 ```
 
-Run either `watch` or the background job, not both: two pollers would race on the same `state/` files.
+Run either the background job or `watch` / `town` / `up` by hand, not both: two pollers would race on the same `state/` files, and two towns on the same port.
 
 ## How it works
 

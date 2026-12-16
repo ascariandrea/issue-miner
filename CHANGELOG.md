@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- `init --launchd`: the macOS background job runs `issue-miner up` (the town and watch), not `watch` alone; its label is `dev.issue-miner` and its log `state/up.log`. An older `dev.issue-miner.watch` job is pointed out (unload it, or both run).
 - Issue Miner Town: a **QA log** link on an issue (or QA job) with a QA env, run or result shows `logs <ID> --qa`: the QA env creation, the QA run and the QA agent session. An open log (QA or Latest log) is read again every 4 s and follows the end, so a running stage or QA can be tailed from the page.
 - Build: the code is compiled with TypeScript into `dist/` (`pnpm build`; `pnpm install` and git hooks after a pull or branch switch run it). `bin/issue-miner.js` and `bin/issue-miner-tui.mjs` keep their paths and load `dist/`; the entry code moved to `lib/main.js` and `tui/main.mjs`. **After pulling this, run `pnpm install` once** (installs TypeScript and builds).
 - Issue Miner Town: `town` and `up` stop on Ctrl-C / SIGTERM even with a town page open. The server waited for every connection to close, and an open page's live stream never does.
