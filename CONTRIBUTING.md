@@ -16,7 +16,11 @@ pnpm install
 pnpm test
 ```
 
-Node.js ≥ 24 and pnpm are required. The tests are offline: they use a fake agent CLI, a fake `gh` and a fake QA run against temporary git repos, and never call Linear or GitHub.
+Node.js ≥ 24 and pnpm are required.
+
+The code is moving to TypeScript and runs compiled: `pnpm build` writes `dist/` from `lib/`, `tui/` and `adapters/command/` (`pnpm install` builds it, and git hooks rebuild it after a pull or a branch switch). `bin/issue-miner.js` loads `dist/` and warns when the source is newer than the build. `pnpm typecheck` checks the `.ts` files; JS files are compiled as they are until they are converted.
+
+The tests are offline: they use a fake agent CLI, a fake `gh` and a fake QA run against temporary git repos, and never call Linear or GitHub.
 
 ## Making a change
 

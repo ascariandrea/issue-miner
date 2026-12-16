@@ -2,8 +2,8 @@
 // listed state exists, and a move the table does not list is caught.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ON_EXIT_HANDLERS, TRANSITIONS, allowedTransition, checkTransition } from '../lib/on-exit.js';
-import { defaultNext } from '../lib/lifecycle.js';
+import { ON_EXIT_HANDLERS, TRANSITIONS, allowedTransition, checkTransition } from '../dist/lib/on-exit.js';
+import { defaultNext } from '../dist/lib/lifecycle.js';
 
 test('every on-exit handler has its moves in TRANSITIONS, and vice versa', () => {
   assert.deepEqual(Object.keys(ON_EXIT_HANDLERS).sort(), Object.keys(TRANSITIONS).sort());

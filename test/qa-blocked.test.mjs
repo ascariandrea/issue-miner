@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.ISSUE_MINER_STATE_DIR = mkdtempSync(join(tmpdir(), 'issue-miner-qa-blocked-'));
-const { parseQaLog } = await import('../lib/qa.js');
+const { parseQaLog } = await import('../dist/lib/qa.js');
 const dir = mkdtempSync(join(tmpdir(), 'issue-miner-qa-blocked-logs-'));
 const log = (name, text) => { const p = join(dir, name); writeFileSync(p, text); return p; };
 

@@ -26,10 +26,10 @@ writeFileSync(join(home, 'config.json'), JSON.stringify({
 }));
 writeFileSync(join(state, 'lifecycle.json'), JSON.stringify({ 'ENG-1': { state: 'merged', title: 'a', prUrl: 'https://github.com/o/r/pull/1' } }));
 Object.assign(process.env, { ISSUE_MINER_HOME: home, ISSUE_MINER_CONFIG: join(home, 'config.json'), ISSUE_MINER_STATE_DIR: state, LINEAR_API_KEY: 'lin_test', ISSUE_MINER_NO_NOTIFY: '1', PATH: `${bin}:${process.env.PATH}` });
-const { startRelease, retryReleaseStarts, RELEASE_POLL_MS, RELEASE_START_TRIES } = await import('../lib/cli/release-flow.js');
-const { getLifecycle, upsertLifecycle } = await import('../lib/lifecycle.js');
-const { loadConfig } = await import('../lib/config.js');
-const { closedByHand } = await import('../lib/commands/issue.js');
+const { startRelease, retryReleaseStarts, RELEASE_POLL_MS, RELEASE_START_TRIES } = await import('../dist/lib/cli/release-flow.js');
+const { getLifecycle, upsertLifecycle } = await import('../dist/lib/lifecycle.js');
+const { loadConfig } = await import('../dist/lib/config.js');
+const { closedByHand } = await import('../dist/lib/commands/issue.js');
 
 test('release tracking that failed to start is tried again (not before RELEASE_POLL_MS, at most RELEASE_START_TRIES times)', async () => {
   const cfg = loadConfig();

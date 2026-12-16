@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { qaLabelOverride, lowValueBrief, qaValueLines, lowValueComment } from '../lib/qa-value.js';
-import { buildQaBriefPrompt, buildReleaseCheckPrompt } from '../lib/prompt.js';
+import { qaLabelOverride, lowValueBrief, qaValueLines, lowValueComment } from '../dist/lib/qa-value.js';
+import { buildQaBriefPrompt, buildReleaseCheckPrompt } from '../dist/lib/prompt.js';
 import { setup, waitFor, removeRoot } from './helpers/e2e.mjs';
 
 test('labels override the judgment', () => {
@@ -47,7 +47,7 @@ test('e2e: a low-value briefing skips QA, readies the draft PR and hands the ris
 });
 
 test('QA value: diff signals (code / tests / docs / UI) and the repo\'s QA track record', async () => {
-  const { diffSignals, qaTrackRecord, testsOrDocsOnly, qaValueLines } = await import('../lib/qa-value.js');
+  const { diffSignals, qaTrackRecord, testsOrDocsOnly, qaValueLines } = await import('../dist/lib/qa-value.js');
   const files = ['api/src/booking.resolver.ts', 'api/test/booking.e2e-spec.ts', 'web/app/pages/b.vue', 'docs/booking.md', 'api/src/x.spec.ts'];
   const run = () => ({ status: 0, stdout: files.join('\n') + '\n' });
   const s = diffSignals('/w/my', 'origin/main', { uiPaths: { my: ['web/**', 'admin/**'] }, repoTop: '/w/my', run });

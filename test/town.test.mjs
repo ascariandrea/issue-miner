@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const state = mkdtempSync(join(tmpdir(), 'issue-miner-town-'));
 process.env.ISSUE_MINER_STATE_DIR = state;
-const { townEvent, foldTown, townData, townSummary, shortNote, startTownServer } = await import('../lib/town.js');
+const { townEvent, foldTown, townData, townSummary, shortNote, startTownServer } = await import('../dist/lib/town.js');
 
 const at = (min) => new Date(Date.UTC(2026, 11, 11, 10, 0) + min * 60_000).toISOString();
 const raw = (min, id, type, msg, extra = {}) => ({ at: at(min), id, type, msg, ...extra });
@@ -169,7 +169,7 @@ test('actions: only from our page (token + origin + host), only listed commands,
 });
 
 test('issueDetails: the release block while a release is followed, agentStage for the start button', async () => {
-  const { issueDetails } = await import('../lib/town.js');
+  const { issueDetails } = await import('../dist/lib/town.js');
   const rel = { stage: 'staging', phase: 'deploy', since: '2026-01-01T10:00:00Z', repo: 'acme/web', tag: null, history: [] };
   const d = issueDetails('ENG-7', { state: 'release-waiting', title: 't', release: rel, attention: 'no deploy yet' });
   assert.deepEqual(d.release, { stage: 'staging', phase: 'deploy', since: '2026-01-01T10:00:00Z', repo: 'acme/web', tag: null });
@@ -276,7 +276,7 @@ test('publicHosts: the town answers under its public name (and accepts actions f
 });
 
 test('townOptions: town flags for the town, the rest for watch; public hosts from the env too', async () => {
-  const { townOptions } = await import('../lib/commands/town.js');
+  const { townOptions } = await import('../dist/lib/commands/town.js');
   const { opts, rest } = townOptions(['--port', '8080', '--host', '0.0.0.0', '--public-host', 'a.test', '--interval', '60', '--no-notify'], { ISSUE_MINER_TOWN_PUBLIC_HOSTS: 'b.test, c.test' });
   assert.deepEqual([opts.port, opts.host, opts.publicHosts, opts.hours], [8080, '0.0.0.0', ['b.test', 'c.test', 'a.test'], 12]);
   assert.deepEqual(rest, ['--interval', '60', '--no-notify']);

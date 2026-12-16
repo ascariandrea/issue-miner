@@ -11,8 +11,8 @@ const state = join(home, 'state');
 mkdirSync(join(state, 'active'), { recursive: true });
 process.env.ISSUE_MINER_HOME = home;
 process.env.ISSUE_MINER_STATE_DIR = state;
-const { markExiting, clearExiting, finishingElsewhere } = await import('../lib/active.js');
-const { launchIfSlot } = await import('../lib/cli/flow.js');
+const { markExiting, clearExiting, finishingElsewhere } = await import('../dist/lib/active.js');
+const { launchIfSlot } = await import('../dist/lib/cli/flow.js');
 const marker = (id) => join(state, 'active', `${id}.exiting`);
 
 test('another process finishing the stage holds launches; our own marker (on-exit launching the next stage) does not; a dead one is dropped', async () => {

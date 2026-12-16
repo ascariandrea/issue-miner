@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { mergeBlockers, normalizeChecks, commentSignal } = await import('../lib/merge.js');
-const { skipReason, blockerIsCleared } = await import('../lib/eligibility.js');
-const { milestoneIdFrom } = await import('../lib/linear.js');
+const { mergeBlockers, normalizeChecks, commentSignal } = await import('../dist/lib/merge.js');
+const { skipReason, blockerIsCleared } = await import('../dist/lib/eligibility.js');
+const { milestoneIdFrom } = await import('../dist/lib/linear.js');
 
 const cfg = { merge: { enabled: true, approvers: ['jane-dev'], qaVerdicts: ['PASS'] }, qa: { enabled: true } };
 const cfgNoQaGate = { ...cfg, merge: { enabled: true, approvers: ['jane-dev'] } };
@@ -82,7 +82,7 @@ test('milestoneIdFrom — reads the milestone of a pasted project link', () => {
 });
 
 test('pickLaunchable — a blocker finished on Linear no longer blocks', async () => {
-  const { pickLaunchable } = await import('../lib/scheduler.js');
+  const { pickLaunchable } = await import('../dist/lib/scheduler.js');
   const items = [{ identifier: 'ENG-2', projectRel: 'my', blockedBy: ['ENG-1'], enqueuedAt: '2026-11-25T00:00:00Z' }];
   const held = pickLaunchable(items, { maxConcurrent: 4, parallelPerProject: true });
   assert.equal(held.launchable.length, 0);
@@ -161,7 +161,7 @@ test('mergeBlockers — the TUI approval is pinned to the head it was given for'
 });
 
 test('linear sync never pulls an issue back from a finished Linear state', async () => {
-  const { linearAhead } = await import('../lib/linear-sync.js');
+  const { linearAhead } = await import('../dist/lib/linear-sync.js');
   const cfg = { blockers: { doneStateNames: ['To Release'] } };
   assert.equal(linearAhead({ name: 'To Release', type: 'started' }, cfg), true);
   assert.equal(linearAhead({ name: 'Done', type: 'completed' }, cfg), true);
@@ -172,7 +172,7 @@ test('linear sync never pulls an issue back from a finished Linear state', async
 });
 
 test('linear sync moves an issue on from To Release to Done once it is released', async () => {
-  const { linearAhead } = await import('../lib/linear-sync.js');
+  const { linearAhead } = await import('../dist/lib/linear-sync.js');
   const cfg = { blockers: { doneStateNames: ['To Release'] } };
   assert.equal(linearAhead({ name: 'To Release', type: 'started' }, cfg, { id: 'd', type: 'completed' }), false);
   assert.equal(linearAhead({ name: 'To Release', type: 'started' }, cfg, { id: 'p', type: 'started' }), true);
@@ -180,7 +180,7 @@ test('linear sync moves an issue on from To Release to Done once it is released'
 });
 
 test('a stacked PR is never auto-merged before the PR it is built on', async () => {
-  const { mergeBlockers } = await import('../lib/merge.js');
+  const { mergeBlockers } = await import('../dist/lib/merge.js');
   const cfg = { merge: { enabled: true, approvers: ['me'] } };
   const why = mergeBlockers({ pr: { state: 'OPEN', reviews: [], stackOpen: ['ENG-1'] }, lc: {}, cfg });
   assert.ok(why.includes('stacked on ENG-1: merge that first'), why.join(' · '));

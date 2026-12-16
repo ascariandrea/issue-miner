@@ -59,8 +59,8 @@ test('dismiss: clears the needs-you line, nothing else', () => {
 test('prompts: the notes follow the issue into every stage, newest last; pr-fixing applies them', async () => {
   const state = mkdtempSync(join(tmpdir(), 'im-steer-p-'));
   process.env.ISSUE_MINER_STATE_DIR = state;
-  const { addSteer, steerPromptLines } = await import('../lib/steer.js');
-  const { buildCodingPrompt, buildPrFixPrompt } = await import('../lib/prompt.js');
+  const { addSteer, steerPromptLines } = await import('../dist/lib/steer.js');
+  const { buildCodingPrompt, buildPrFixPrompt } = await import('../dist/lib/prompt.js');
   assert.deepEqual(steerPromptLines('ENG-7'), []);
   assert.throws(() => addSteer('ENG-7', '   '), /empty/);
   addSteer('ENG-7', 'Use the v2 client', 'coding');

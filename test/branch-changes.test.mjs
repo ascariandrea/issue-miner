@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 process.env.ISSUE_MINER_STATE_DIR = mkdtempSync(join(tmpdir(), 'im-bc-state-'));
-const { branchChanges } = await import('../lib/on-exit.js');
+const { branchChanges } = await import('../dist/lib/on-exit.js');
 
 const git = (dir, ...args) => {
   const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });

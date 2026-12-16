@@ -1,7 +1,7 @@
 // Jobs tab: runs of the same PR and kind grouped under the newest one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupJobRuns } from '../lib/jobs.js';
+import { groupJobRuns } from '../dist/lib/jobs.js';
 
 test('groupJobRuns: newest group first, newest run heads it, older runs follow as children', () => {
   const j = (id, at) => ({ id, createdAt: `2026-11-27T${at}:00.000Z` });

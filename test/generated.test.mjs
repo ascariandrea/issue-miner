@@ -6,8 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { touchedGeneratedFiles, generatedFindings, botOwned, isBotAuthor } from '../lib/generated.js';
-import { buildFixPrompt, buildReReviewPrompt, buildReviewPrompt } from '../lib/prompt.js';
+import { touchedGeneratedFiles, generatedFindings, botOwned, isBotAuthor } from '../dist/lib/generated.js';
+import { buildFixPrompt, buildReReviewPrompt, buildReviewPrompt } from '../dist/lib/prompt.js';
 
 function git(dir, args, author) {
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
@@ -81,7 +81,7 @@ test('guard-generated hook: blocks an Edit of a generated file before it happens
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { spawnSync } = await import('node:child_process');
-  const { generatedFile } = await import('../lib/generated.js');
+  const { generatedFile } = await import('../dist/lib/generated.js');
   const repo = mkdtempSync(join(tmpdir(), 'im-gen-hook-'));
   const g = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
   g('init', '-q', '-b', 'main');

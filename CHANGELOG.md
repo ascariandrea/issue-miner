@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- Build: the code is compiled with TypeScript into `dist/` (`pnpm build`; `pnpm install` and git hooks after a pull or branch switch run it). `bin/issue-miner.js` and `bin/issue-miner-tui.mjs` keep their paths and load `dist/`; the entry code moved to `lib/main.js` and `tui/main.mjs`. **After pulling this, run `pnpm install` once** (installs TypeScript and builds).
 - Issue Miner Town: `town` and `up` stop on Ctrl-C / SIGTERM even with a town page open. The server waited for every connection to close, and an open page's live stream never does.
 - `issue-miner up`: the town and `watch` in one process, to run issue-miner as a service. `town` (and `up`) take `--host` and `--public-host NAME` (or `ISSUE_MINER_TOWN_PUBLIC_HOSTS`) to be served under another name behind an authenticating proxy; any other Host is still refused.
 - Release pad: an older release left "shipped, not checked" or "in production, not followed" folds away once a newer release of the same repo is in production (its deploy is superseded; a late check rarely tells anything). A line lists them with Show them / Fold them; shown, their chip says "superseded by vX". Releases being checked, failed or on their way always stay.

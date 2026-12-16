@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, statSync, rmSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { resolveHome } from '../lib/home.js';
+import { resolveHome } from '../dist/lib/home.js';
 import { BIN, PKG } from './helpers/e2e.mjs';
 import { isolatedEnv } from './helpers/isolated-env.mjs';
 
@@ -50,7 +50,7 @@ test('init creates config.json, .env (0600) and state/ in the home, keeps what i
 });
 
 test('init --launchd renders the plist with the package, the home and PATH; no placeholder left', async () => {
-  const { renderPlist } = await import('../lib/commands/init.js');
+  const { renderPlist } = await import('../dist/lib/commands/init.js');
   const xml = renderPlist({ pkgRoot: '/opt/pkg', home: '/Users/me/.issue-miner', path: '/usr/bin:/bin' });
   assert.match(xml, /<string>\/opt\/pkg\/bin\/issue-miner\.js<\/string>/);
   assert.match(xml, /<key>ISSUE_MINER_HOME<\/key>\s*<string>\/Users\/me\/\.issue-miner<\/string>/);

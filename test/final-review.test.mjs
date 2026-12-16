@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { planReviewSkills, skillsCalled, missingSkills } from '../lib/review-skills.js';
-import { buildCodingPrompt, buildFinalReviewPrompt, buildFixPrompt, buildReviewPrompt, selfCheckLines } from '../lib/prompt.js';
+import { planReviewSkills, skillsCalled, missingSkills } from '../dist/lib/review-skills.js';
+import { buildCodingPrompt, buildFinalReviewPrompt, buildFixPrompt, buildReviewPrompt, selfCheckLines } from '../dist/lib/prompt.js';
 import { setup, waitFor, sh, removeRoot } from './helpers/e2e.mjs';
 
 const issue = { identifier: 'ENG-1', title: 't', description: 'd', url: 'u', labels: [], state: 'Todo' };
@@ -95,7 +95,7 @@ test('missed findings: recorded per repo, listed, fed to the prompts; learn draf
   assert.match(learn, /a developer still found these problems/);
   assert.match(learn, /- the generated API doc was edited by hand \(https:\/\/github\.com\/acme\/demo\/pull\/1, ENG-1\)/);
   assert.match(learn, /open a DRAFT PR/);
-  const { missedPromptLines } = await import('../lib/missed.js');
+  const { missedPromptLines } = await import('../dist/lib/missed.js');
   assert.equal(typeof missedPromptLines, 'function');
   removeRoot(t.root);
 });

@@ -5,8 +5,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { parseQaLog } from '../lib/qa.js';
-import { commentStatus } from '../lib/jobs.js';
+import { parseQaLog } from '../dist/lib/qa.js';
+import { commentStatus } from '../dist/lib/jobs.js';
 import { BIN, PKG } from './helpers/e2e.mjs';
 import { isolatedEnv } from './helpers/isolated-env.mjs';
 

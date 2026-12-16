@@ -1,7 +1,7 @@
 // TUI Active-tab timeline: spans per stage from state events, clipped to the window.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTimeline, rowCells, peakParallel } from '../lib/timeline.js';
+import { buildTimeline, rowCells, peakParallel } from '../dist/lib/timeline.js';
 
 const now = Date.parse('2026-11-17T12:00:00Z');
 const at = (min) => new Date(now - min * 60_000).toISOString();
@@ -53,7 +53,7 @@ test('a session that failed ("needs you", same state) ends its bar; a relaunch s
 });
 
 test('job labels: the start time tells apart jobs on the same PR', async () => {
-  const { jobLabels } = await import('../lib/jobs.js');
+  const { jobLabels } = await import('../dist/lib/jobs.js');
   const at = (h, m, s = 0) => new Date(2026, 10, 18, h, m, s).toISOString();
   const labels = jobLabels([
     { id: 'job-qa-api-772-aaa', createdAt: at(15, 11) },

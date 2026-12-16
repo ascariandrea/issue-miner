@@ -12,9 +12,9 @@ const state = join(home, 'state');
 process.env.ISSUE_MINER_HOME = home;
 process.env.ISSUE_MINER_STATE_DIR = state;
 mkdirSync(state, { recursive: true });
-const { errorSig, recordError, collectErrors, groupErrors, ackErrors, readAcks, ERRORS_PATH } = await import('../lib/errors.js');
-const { EVENTS_PATH } = await import('../lib/events.js');
-const { startTownServer } = await import('../lib/town.js');
+const { errorSig, recordError, collectErrors, groupErrors, ackErrors, readAcks, ERRORS_PATH } = await import('../dist/lib/errors.js');
+const { EVENTS_PATH } = await import('../dist/lib/events.js');
+const { startTownServer } = await import('../dist/lib/town.js');
 const bin = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'issue-miner.js');
 const line = (e) => `${JSON.stringify(e)}\n`;
 

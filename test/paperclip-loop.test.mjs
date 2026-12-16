@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 const state = mkdtempSync(join(tmpdir(), 'pc-loop-state-'));
 process.env.ISSUE_MINER_STATE_DIR = state;
 process.env.ISSUE_MINER_PAPERCLIP_API_KEY = 'test-key';
-const pc = await import('../lib/paperclip.js');
+const pc = await import('../dist/lib/paperclip.js');
 
 const sh = (cwd, ...args) => {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });

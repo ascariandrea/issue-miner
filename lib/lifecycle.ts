@@ -2,28 +2,19 @@ import { readFileSync, existsSync } from 'node:fs';
 import { writeJsonAtomic, withLock } from './fsutil.js';
 import { resolve } from 'node:path';
 import { STATE_DIR } from './config.js';
+import type { State } from './states.js';
+import type { Lifecycle, LifecyclePatch, LifecycleRecord } from './types.js';
+
+export { STATES, RELEASE_STATES } from './states.js';
 
 const LIFECYCLE_PATH = resolve(STATE_DIR, 'lifecycle.json');
-
-export const STATES = [
-  'triaging', 'planning', 'awaiting-approval',
-  'coding', 'reviewing', 'fixing', 'opening-pr',
-  'qa-briefing', 'qa-provisioning', 'qa-running', 'qa-fixing',
-  'final-reviewing', 'final-fixing',
-  'pr-open', 'pr-fixing', 'pr-rebasing', 'merged',
-  'release-waiting', 'release-monitoring', 'released', 'release-failed', 'release-fixing',
-  'closed', 'done', 'aborted', 'on-hold', 'failed',
-];
-
-/** After the merge: following the change through its deploys (lib/release.js). */
-export const RELEASE_STATES = new Set(['release-waiting', 'release-monitoring', 'release-failed', 'release-fixing']);
 
 /**
  * Default next state when a Claude session for a given stage exits cleanly.
  * Decision logic for reviewing (issues found vs clean) and fixing (round cap)
  * lives in cmdOnExit since it inspects extra state (review file, fixRound, etc).
  */
-const DEFAULT_NEXT = {
+const DEFAULT_NEXT: Record<State, State> = {
   triaging: 'coding',
   planning: 'awaiting-approval',
   'awaiting-approval': 'awaiting-approval',
@@ -53,29 +44,33 @@ const DEFAULT_NEXT = {
   failed: 'failed',
 };
 
-export function loadLifecycle() {
+export function loadLifecycle(): Lifecycle {
   if (!existsSync(LIFECYCLE_PATH)) return {};
   try {
-    return JSON.parse(readFileSync(LIFECYCLE_PATH, 'utf8'));
+    return JSON.parse(readFileSync(LIFECYCLE_PATH, 'utf8')) as Lifecycle;
   } catch (err) {
     // Never fall back to {}: the next update would overwrite every tracked issue.
-    throw new Error(`${LIFECYCLE_PATH} is unreadable (${err.message}) — fix or restore it before continuing`);
+    throw new Error(`${LIFECYCLE_PATH} is unreadable (${(err as Error).message}) — fix or restore it before continuing`);
   }
 }
 
-export function saveLifecycle(data) {
+export function saveLifecycle(data: Lifecycle): void {
   writeJsonAtomic(LIFECYCLE_PATH, data);
 }
 
-export function getLifecycle(identifier) {
+export function getLifecycle(identifier: string): LifecycleRecord | null {
   return loadLifecycle()[identifier] ?? null;
 }
 
-export function upsertLifecycle(identifier, patch) {
+/**
+ * Merge `patch` into the issue's record (a fresh one if untracked) under the file lock, and
+ * append a history entry when the state changes. A field set to undefined is dropped on save.
+ */
+export function upsertLifecycle(identifier: string, patch: LifecyclePatch): LifecycleRecord {
   return withLock(LIFECYCLE_PATH, () => {
     const data = loadLifecycle();
-    const prev = data[identifier] ?? { history: [], fixRound: 0 };
-    const next = { ...prev, ...patch };
+    const prev = data[identifier] ?? ({ history: [], fixRound: 0 } as unknown as LifecycleRecord);
+    const next: LifecycleRecord = { ...prev, ...patch };
     if (patch.state && patch.state !== prev.state) {
       next.history = [...(prev.history || []), { state: patch.state, at: new Date().toISOString() }];
     }
@@ -85,7 +80,7 @@ export function upsertLifecycle(identifier, patch) {
   });
 }
 
-export function removeLifecycle(identifier) {
+export function removeLifecycle(identifier: string): void {
   withLock(LIFECYCLE_PATH, () => {
     const data = loadLifecycle();
     delete data[identifier];
@@ -93,11 +88,12 @@ export function removeLifecycle(identifier) {
   });
 }
 
-export function defaultNext(state) {
-  return DEFAULT_NEXT[state] ?? state;
+/** Where a stage's session goes when it ends cleanly, unless on-exit decides otherwise. */
+export function defaultNext(state: State | string): State | string {
+  return DEFAULT_NEXT[state as State] ?? state;
 }
 
-export function listByState(state) {
+export function listByState(state: State): (LifecycleRecord & { identifier: string })[] {
   const data = loadLifecycle();
   return Object.entries(data)
     .filter(([, v]) => v.state === state)

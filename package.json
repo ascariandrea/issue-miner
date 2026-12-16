@@ -1,7 +1,7 @@
 {
   "name": "issue-miner",
   "version": "0.1.0",
-  "description": "Drive issues from your tracker to merged PRs with coding agents: poll Linear for assigned issues, route each to its repo, then code, self-review, open the PR, run E2E QA and fix what it finds — unattended.",
+  "description": "Drive issues from your tracker to merged PRs with coding agents: poll Linear for assigned issues, route each to its repo, then code, self-review, open the PR, run E2E QA and fix what it finds \u2014 unattended.",
   "license": "MIT",
   "author": "Andrea Ascari",
   "keywords": [
@@ -24,8 +24,7 @@
   },
   "files": [
     "bin/",
-    "lib/",
-    "tui/",
+    "dist/",
     "web/",
     "adapters/command/",
     "agent-settings.json",
@@ -48,10 +47,12 @@
     "lifecycle": "node ./bin/issue-miner.js lifecycle",
     "tui": "node ./bin/issue-miner-tui.mjs",
     "approve": "node ./bin/issue-miner.js approve",
-    "test": "node --test test/*.e2e.mjs test/*.test.mjs",
-    "dev": "node --watch ./bin/issue-miner-tui.mjs",
-    "prepare": "husky",
-    "commitlint": "commitlint"
+    "test": "node scripts/build.mjs && node --test test/*.e2e.mjs test/*.test.mjs",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+    "prepare": "husky && node scripts/build.mjs",
+    "commitlint": "commitlint",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@inquirer/prompts": "^7.5.0",
@@ -68,6 +69,8 @@
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
-    "husky": "^9.1.7"
+    "@types/node": "^24.19.5",
+    "husky": "^9.1.7",
+    "typescript": "^7.0.2"
   }
 }

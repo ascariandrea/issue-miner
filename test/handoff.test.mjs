@@ -2,7 +2,7 @@
 // watching, and the one exit code a waiting caller gets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { issueOutcome, untilReached, exitCodeFor, resultLine, EXIT } from '../lib/handoff.js';
+import { issueOutcome, untilReached, exitCodeFor, resultLine, EXIT } from '../dist/lib/handoff.js';
 
 const lc = (state, extra = {}) => ({ state, prUrl: 'https://github.com/acme/demo/pull/1', ...extra });
 

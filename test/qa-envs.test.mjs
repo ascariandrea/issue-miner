@@ -20,8 +20,8 @@ process.env.ISSUE_MINER_CONFIG = join(root, 'config.json');
 process.env.ISSUE_MINER_STATE_DIR = join(root, 'state');
 mkdirSync(join(root, 'state'), { recursive: true });
 
-const { upsertLifecycle, getLifecycle } = await import('../lib/lifecycle.js');
-const { liveCreatedEnvs, reclaimIdleEnv, deleteFailedEnv } = await import('../lib/qa-envs.js');
+const { upsertLifecycle, getLifecycle } = await import('../dist/lib/lifecycle.js');
+const { liveCreatedEnvs, reclaimIdleEnv, deleteFailedEnv } = await import('../dist/lib/qa-envs.js');
 const env = (n, extra = {}) => ({ name: n, ns: `qa-${n}`, created: true, ...extra });
 const cfg = { qa: { maxEnvs: 3, reclaimIdleEnvs: true } };
 
@@ -77,7 +77,7 @@ test('an env still being created is not "gone" even before its namespace exists'
 });
 
 test('cleanup deletes an env once marked gone by mistake that still exists', async () => {
-  const { cleanupIssue } = await import('../lib/cleanup.js');
+  const { cleanupIssue } = await import('../dist/lib/cleanup.js');
   deleted.length = 0;
   const lc = { state: 'merged', qaEnv: { name: 'eng-7', ns: 'qa-eng-7', created: false, goneAt: '2026-01-01T00:00:00Z' } };
   const res = cleanupIssue('ENG-7', lc, {});

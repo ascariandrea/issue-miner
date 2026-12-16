@@ -1,0 +1,25 @@
+{
+  // Type check (tsc --noEmit, `pnpm typecheck`) and build (tsconfig.build.json, `pnpm build`).
+  // JS files are compiled as they are and not type checked (checkJs off) until they become .ts.
+  // Relative imports name the compiled file (./lifecycle.js), in .ts and .js files alike.
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowJs": true,
+    "checkJs": false,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "rootDir": ".",
+    "outDir": "dist",
+    "noEmit": true
+  },
+  "include": ["lib", "tui", "adapters/command"]
+}

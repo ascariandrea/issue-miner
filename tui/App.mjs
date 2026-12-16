@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { Box, Text, useInput, useApp } from 'ink';
 import Spinner from 'ink-spinner';
 import htm from 'htm';
-import { loadConfig, STATE_DIR } from '../lib/config.js';
+import { loadConfig, STATE_DIR, CLI_BIN } from '../lib/config.js';
 import { readFileSync as readPrefsFile, writeFileSync as writePrefsFile, readFileSync, existsSync } from 'node:fs';
 import { loadQueue, removeFromQueue, saveQueue } from '../lib/queue.js';
 import { listActive, clearActive, clearAllActive, countActive, isPaused, setPaused, clearPaused, liveSession } from '../lib/active.js';
@@ -37,7 +36,7 @@ import { KEYMAP, MOVED, appliesTo, keyGroups, footerKeys, panelRows, columnWidth
 const html = htm.bind(React.createElement);
 
 const TABS = ['Queue', 'Active', 'Lifecycle', 'Jobs'];
-const CLI = fileURLToPath(new URL('../bin/issue-miner.js', import.meta.url));
+const CLI = CLI_BIN;
 const stripAnsi = (t) => String(t).replace(/\x1b\[[0-9;]*m/g, '');
 
 // Lifecycle tab: sort order (o cycles) and whether merged issues show (m toggles).

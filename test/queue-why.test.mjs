@@ -7,9 +7,9 @@ import { join } from 'node:path';
 
 const state = mkdtempSync(join(tmpdir(), 'issue-miner-queue-why-'));
 process.env.ISSUE_MINER_STATE_DIR = state;
-const { explainQueue, describeWhy, pickLaunchable } = await import('../lib/scheduler.js');
-const { upsertLifecycle } = await import('../lib/lifecycle.js');
-const { dropTracked } = await import('../lib/queue.js');
+const { explainQueue, describeWhy, pickLaunchable } = await import('../dist/lib/scheduler.js');
+const { upsertLifecycle } = await import('../dist/lib/lifecycle.js');
+const { dropTracked } = await import('../dist/lib/queue.js');
 
 test('dropTracked removes queue entries of issues already tracked (stale queue from another watcher)', () => {
   const queue = { items: [{ identifier: 'ENG-1' }, { identifier: 'ENG-2' }, { identifier: 'ENG-3' }] };

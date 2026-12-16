@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isConnectError, networkCause, withNetworkRetry } from '../lib/linear.js';
+import { isConnectError, networkCause, withNetworkRetry } from '../dist/lib/linear.js';
 
 // The shape the Linear SDK throws for a Node `fetch failed`: LinearError with the TypeError in .raw.
 const fetchFailed = (code) => Object.assign(new Error('Fetch failed'), {

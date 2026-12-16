@@ -8,9 +8,9 @@ import { join } from 'node:path';
 
 const state = mkdtempSync(join(tmpdir(), 'issue-miner-session-guard-'));
 process.env.ISSUE_MINER_STATE_DIR = state;
-const { liveSession } = await import('../lib/active.js');
-const { launchStage } = await import('../lib/stages.js');
-const { upsertLifecycle } = await import('../lib/lifecycle.js');
+const { liveSession } = await import('../dist/lib/active.js');
+const { launchStage } = await import('../dist/lib/stages.js');
+const { upsertLifecycle } = await import('../dist/lib/lifecycle.js');
 
 const writeActive = (pid) => {
   mkdirSync(join(state, 'active'), { recursive: true });
@@ -32,7 +32,7 @@ test('launchStage refuses a second session while one runs for the issue', () => 
 });
 
 test('re-reviews use stageModels["re-reviewing"], falling back to "reviewing"', async () => {
-  const { agentForStage, stageVariant } = await import('../lib/stages.js');
+  const { agentForStage, stageVariant } = await import('../dist/lib/stages.js');
   const cfg = { agent: { name: 'claude', bin: 'claude', args: [] }, agents: {}, stageModels: { reviewing: 'opus', 're-reviewing': 'sonnet' } };
   assert.deepEqual(agentForStage(cfg, 're-reviewing').args, ['--model', 'sonnet']);
   assert.deepEqual(agentForStage(cfg, 'reviewing').args, ['--model', 'opus']);
@@ -63,6 +63,6 @@ test('liveSession: a live paperclip-stage waiter counts even without an active e
 });
 
 test('liveSession: the stage own wrapper (an ancestor, e.g. on-exit launching the next stage) is not a live waiter', () => {
-  const r = spawnSync('bash', ['-c', `"${process.execPath}" --input-type=module -e 'process.env.ISSUE_MINER_STATE_DIR=${JSON.stringify(state)};const {liveSession}=await import(${JSON.stringify(new URL('../lib/active.js', import.meta.url).href)});console.log(JSON.stringify(liveSession("ENG-78")))'; : paperclip-stage ENG-78 --run r1`], { encoding: 'utf8' });
+  const r = spawnSync('bash', ['-c', `"${process.execPath}" --input-type=module -e 'process.env.ISSUE_MINER_STATE_DIR=${JSON.stringify(state)};const {liveSession}=await import(${JSON.stringify(new URL('../dist/lib/active.js', import.meta.url).href)});console.log(JSON.stringify(liveSession("ENG-78")))'; : paperclip-stage ENG-78 --run r1`], { encoding: 'utf8' });
   assert.equal(r.stdout.trim(), 'null', r.stderr);
 });
