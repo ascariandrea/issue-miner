@@ -7,6 +7,25 @@ import { logEvent } from './events.js';
 import { loadLifecycle } from './lifecycle.js';
 import { listJobs, FINISHED as JOB_FINISHED } from './jobs.js';
 
+export type TestStatus = 'passed' | 'failed' | 'flaky';
+
+/** One Playwright test's result in a run's output. */
+export interface TestResult { file: string; title: string; status: TestStatus; duration?: string }
+
+/** A test as the tracker keeps it: its results in order. */
+export interface TrackedTest { file: string; title: string; history: TestStatus[]; duration?: string | null; at?: string }
+
+/** state/qa/<ID>.tests.json */
+export interface QaTestsTracker {
+  runId: string;
+  offset: number;
+  pending: Record<string, true>;
+  tests: Record<string, TrackedTest>;
+}
+
+/** Playwright's summary lines: "3 passed", "1 failed"… */
+type PlaywrightCount = 'passed' | 'failed' | 'flaky' | 'skipped' | 'did not run' | 'interrupted';
+
 /**
  * Per-test progress of a running E2E QA run.
  *
@@ -35,7 +54,7 @@ const BEGIN = /^\[\d+\/\d+\] /;
 const FAILURE_HEADER = /^\s+\d+\) /;
 const COUNT = /^\s+(\d+) (passed|failed|flaky|skipped|did not run|interrupted)(?: \(([^)]+)\))?\s*$/;
 
-const keyOf = (t) => `${t.file}::${t.title}`;
+const keyOf = (t: { file: string; title: string }) => `${t.file}::${t.title}`;
 
 /**
  * One Playwright (list/line reporter) output → per-test results, or null when
@@ -44,20 +63,23 @@ const keyOf = (t) => `${t.file}::${t.title}`;
  * A test that began but is in no list counts as passed while the "N passed"
  * budget lasts; after a failure in serial mode the rest "did not run".
  */
-export function parsePlaywrightOutput(text) {
+export function parsePlaywrightOutput(text: unknown): { tests: TestResult[]; counts: Partial<Record<PlaywrightCount, number>> } | null {
+  type Test = { file: string; title: string };
+  type Listed = 'failed' | 'flaky' | 'interrupted';
   const lines = String(text ?? '').replace(/\r/g, '').split('\n').map((l) => l.replace(ANSI, ''));
-  const begun = new Map();
-  const listed = { failed: new Map(), flaky: new Map(), interrupted: new Map() };
-  const headers = new Map();
-  const counts = {};
-  let duration = null;
-  let section = null;
+  const begun = new Map<string, Test>();
+  const listed: Record<Listed, Map<string, Test>> = { failed: new Map(), flaky: new Map(), interrupted: new Map() };
+  const headers = new Map<string, Test>();
+  const counts: Partial<Record<PlaywrightCount, number>> = {};
+  let duration: string | null = null;
+  let section: Listed | null = null;
   for (const line of lines) {
     const count = COUNT.exec(line);
     if (count) {
-      counts[count[2]] = Number(count[1]);
-      if (count[2] === 'passed' && count[3]) duration = count[3];
-      section = listed[count[2]] ? count[2] : null;
+      const what = count[2] as PlaywrightCount;
+      counts[what] = Number(count[1]);
+      if (what === 'passed' && count[3]) duration = count[3];
+      section = what in listed ? (what as Listed) : null;
       continue;
     }
     const ref = TEST_REF.exec(line);
@@ -65,7 +87,7 @@ export function parsePlaywrightOutput(text) {
       if (line.trim() && !/^\s{4}/.test(line)) section = null;
       continue;
     }
-    const test = { file: ref[2], title: ref[3].trim() };
+    const test: Test = { file: ref[2] ?? '', title: (ref[3] ?? '').trim() };
     if (BEGIN.test(line)) begun.set(keyOf(test), test);
     else if (FAILURE_HEADER.test(line)) headers.set(keyOf(test), test);
     else if (section && /^\s{4}\[/.test(line)) listed[section].set(keyOf(test), test);
@@ -75,33 +97,34 @@ export function parsePlaywrightOutput(text) {
   if (counts.failed && !listed.failed.size) {
     for (const [k, t] of headers) if (!listed.flaky.has(k)) listed.failed.set(k, t);
   }
-  const tests = [];
+  const tests: TestResult[] = [];
   let passBudget = counts.passed ?? 0;
   for (const [k, t] of begun) {
     if (listed.failed.has(k) || listed.interrupted.has(k)) tests.push({ ...t, status: 'failed' });
     else if (listed.flaky.has(k)) tests.push({ ...t, status: 'flaky' });
     else if (passBudget > 0) { passBudget -= 1; tests.push({ ...t, status: 'passed' }); }
   }
-  for (const status of ['failed', 'flaky']) {
+  for (const status of ['failed', 'flaky'] as const) {
     for (const [k, t] of listed[status]) if (!begun.has(k)) tests.push({ ...t, status });
   }
-  if (tests.length === 1 && tests[0].status === 'passed' && duration) tests[0].duration = duration;
+  const only = tests.length === 1 ? tests[0] : undefined;
+  if (only?.status === 'passed' && duration) only.duration = duration;
   return { tests, counts };
 }
 
 /** The run id the QA run prints ("QA run <id> started …"), or null before it starts. */
-export function qaRunIdFromLog(logPath) {
+export function qaRunIdFromLog(logPath: string | null | undefined): string | null {
   if (!logPath || !existsSync(logPath)) return null;
   return /^QA run (\S+) started/m.exec(readFileSync(logPath, 'utf8'))?.[1] ?? null;
 }
 
-const trackerPath = (identifier) => resolve(QA_STATE_DIR, `${identifier}.tests.json`);
+const trackerPath = (identifier: string) => resolve(QA_STATE_DIR, `${identifier}.tests.json`);
 
-export function readQaTests(identifier) {
-  try { return JSON.parse(readFileSync(trackerPath(identifier), 'utf8')); } catch { return null; }
+export function readQaTests(identifier: string): QaTestsTracker | null {
+  try { return JSON.parse(readFileSync(trackerPath(identifier), 'utf8')) as QaTestsTracker; } catch { return null; }
 }
 
-function readFrom(path, offset) {
+function readFrom(path: string, offset: number): { text: string; offset: number } {
   const size = statSync(path).size;
   if (size <= offset) return { text: '', offset };
   const fd = openSync(path, 'r');
@@ -112,12 +135,12 @@ function readFrom(path, offset) {
   return { text: buf.subarray(0, end).toString('utf8'), offset: offset + end };
 }
 
-const blockText = (content) => (Array.isArray(content) ? content.map((c) => c?.text ?? '').join('') : String(content ?? ''));
+const blockText = (content: unknown): string => (Array.isArray(content) ? content.map((c: { text?: string } | null) => c?.text ?? '').join('') : String(content ?? ''));
 
-const MARK = { passed: '✓', failed: '✘', flaky: '≈' };
+const MARK: Record<string, string> = { passed: '✓', failed: '✘', flaky: '≈' };
 
 /** "✓ 5. admin apply … (49.4s)" / "✘→✓ 2b. giftcard rules …" */
-export function describeTestChange(test) {
+export function describeTestChange(test: Pick<TrackedTest, 'history' | 'title' | 'duration'>): string {
   const marks = test.history.slice(-4).map((s) => MARK[s] ?? '?').join('→');
   const title = test.title.length > 100 ? `${test.title.slice(0, 99)}…` : test.title;
   return `QA ${marks} ${title}${test.duration ? ` (${test.duration})` : ''}`;
@@ -127,7 +150,7 @@ export function describeTestChange(test) {
  * Read what the run logged since last time; log a `test` event per test whose
  * result changed. Returns the tracker state (null when there is no run yet).
  */
-export function syncQaTests(identifier, qaLogPath) {
+export function syncQaTests(identifier: string, qaLogPath: string | null | undefined): QaTestsTracker | null {
   const runId = qaRunIdFromLog(qaLogPath);
   if (!runId) return readQaTests(identifier);
   const events = join(runsDir(), runId, 'events.jsonl');
@@ -142,21 +165,22 @@ export function syncQaTests(identifier, qaLogPath) {
       if (!text) return st;
       for (const line of text.split('\n')) {
         if (!line) continue;
-        let e;
+        type Block = { type?: string; name?: string; id?: string; tool_use_id?: string; input?: { command?: string; run_in_background?: boolean }; content?: unknown };
+        let e: { message?: { content?: Block[] }; timestamp?: string } | null;
         try { e = JSON.parse(line); } catch { continue; }
         const content = e?.message?.content;
         if (!Array.isArray(content)) continue;
         for (const b of content) {
-          if (b?.type === 'tool_use' && b.name === 'Bash' && TEST_CMD.test(b.input?.command ?? '') && !b.input?.run_in_background) {
+          if (b?.type === 'tool_use' && b.name === 'Bash' && b.id && TEST_CMD.test(b.input?.command ?? '') && !b.input?.run_in_background) {
             st.pending[b.id] = true;
-          } else if (b?.type === 'tool_result' && st.pending[b.tool_use_id]) {
+          } else if (b?.type === 'tool_result' && b.tool_use_id && st.pending[b.tool_use_id]) {
             delete st.pending[b.tool_use_id];
             const parsed = parsePlaywrightOutput(blockText(b.content));
             for (const t of parsed?.tests ?? []) {
               const k = keyOf(t);
-              const prev = st.tests[k] ?? { file: t.file, title: t.title, history: [] };
+              const prev: TrackedTest = st.tests[k] ?? { file: t.file, title: t.title, history: [] };
               const changed = prev.history.at(-1) !== t.status;
-              const next = { ...prev, history: changed ? [...prev.history, t.status] : prev.history, duration: t.duration ?? null, at: e.timestamp ?? new Date().toISOString() };
+              const next: TrackedTest = { ...prev, history: changed ? [...prev.history, t.status] : prev.history, duration: t.duration ?? null, at: e?.timestamp ?? new Date().toISOString() };
               st.tests[k] = next;
               if (changed) logEvent(identifier, 'test', describeTestChange(next), { stage: 'qa-running', status: t.status, runId });
             }
@@ -173,25 +197,25 @@ export function syncQaTests(identifier, qaLogPath) {
 }
 
 /** Latest result per test: { passed, failed, flaky }. */
-export function qaTestCounts(st) {
-  const counts = { passed: 0, failed: 0, flaky: 0 };
+export function qaTestCounts(st: Pick<QaTestsTracker, 'tests'> | null | undefined): Record<TestStatus, number> {
+  const counts: Record<TestStatus, number> = { passed: 0, failed: 0, flaky: 0 };
   for (const t of Object.values(st?.tests ?? {})) {
     const last = t.history.at(-1);
-    if (last in counts) counts[last] += 1;
+    if (last && last in counts) counts[last] += 1;
   }
   return counts;
 }
 
 /** "tests 3✓ 1✘" for status lines, '' before any result. */
-export function formatTestCounts(st) {
+export function formatTestCounts(st: Pick<QaTestsTracker, 'tests'> | null | undefined): string {
   const c = qaTestCounts(st);
   const parts = [c.passed && `${c.passed}✓`, c.failed && `${c.failed}✘`, c.flaky && `${c.flaky}≈`].filter(Boolean);
   return parts.length ? `tests ${parts.join(' ')}` : '';
 }
 
 /** Running QA runs, issues and jobs: [{ id, logPath }]. */
-export function runningQaRuns() {
-  const runs = [];
+export function runningQaRuns(): { id: string; logPath: string }[] {
+  const runs: { id: string; logPath: string }[] = [];
   for (const [id, lc] of Object.entries(loadLifecycle())) {
     if (lc.state === 'qa-running' && lc.qa?.logPath) runs.push({ id, logPath: lc.qa.logPath });
   }
@@ -202,7 +226,7 @@ export function runningQaRuns() {
 }
 
 /** Sync every running QA run; never throws (the feed is best-effort). */
-export function syncRunningQaTests(inScope = () => true) {
+export function syncRunningQaTests(inScope: (id: string) => boolean = () => true): void {
   for (const r of runningQaRuns()) {
     if (!inScope(r.id)) continue;
     try { syncQaTests(r.id, r.logPath); } catch { /* best-effort */ }

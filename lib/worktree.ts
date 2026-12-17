@@ -3,6 +3,20 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { WORKSPACE_ROOT } from './config.js';
 import { qaAdapter } from './qa-adapter.js';
+import type { LifecycleRecord } from './types.js';
+
+/** What a worktree move stores on the lifecycle record. */
+export interface WorktreePatch {
+  worktreePath: string;
+  repoTop: string;
+  workdirAbs: string;
+  workdirRel: string;
+  branch: string;
+  pushBranch?: string | null;
+}
+
+/** git result: exit 0, trimmed stdout / stderr. */
+export interface GitResult { ok: boolean; out: string; err: string }
 
 /**
  * Per-issue git worktrees, so each issue works on its own branch without
@@ -15,12 +29,12 @@ import { qaAdapter } from './qa-adapter.js';
  * The leaf dir keeps the repo's own name: some tooling keys off it.
  */
 
-function git(cwd, args) {
+function git(cwd: string, args: string[]): GitResult {
   const res = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
   return { ok: res.status === 0, out: (res.stdout || '').trim(), err: (res.stderr || '').trim() };
 }
 
-export function branchFor(identifier) {
+export function branchFor(identifier: string): string {
   return `feature/${identifier.toLowerCase()}`;
 }
 
@@ -28,7 +42,11 @@ export function branchFor(identifier) {
  * Create (or reuse) the worktree for an issue. Returns the patch to store on
  * the lifecycle entry: { worktreePath, repoTop, workdirAbs, workdirRel, branch }.
  */
-export function ensureIssueWorktree({ identifier, projectAbs }, { root }, { base: baseRef = null } = {}) {
+export function ensureIssueWorktree(
+  { identifier, projectAbs }: { identifier: string; projectAbs: string },
+  { root }: { root: string },
+  { base: baseRef = null }: { base?: string | null } = {},
+): WorktreePatch {
   const top = git(projectAbs, ['rev-parse', '--show-toplevel']);
   if (!top.ok) throw new Error(`${projectAbs} is not inside a git repo: ${top.err}`);
   const repoTop = top.out;
@@ -71,13 +89,15 @@ export function ensureIssueWorktree({ identifier, projectAbs }, { root }, { base
  *
  * Returns the lifecycle patch: { worktreePath, repoTop, workdirAbs, workdirRel, branch, pushBranch }.
  */
-export function adoptBranchWorktree(identifier, lc, remoteBranch, { root }) {
-  const top = git(lc.projectAbs, ['rev-parse', '--show-toplevel']);
-  if (!top.ok) throw new Error(`${lc.projectAbs} is not inside a git repo: ${top.err}`);
+export function adoptBranchWorktree(identifier: string, lc: LifecycleRecord, remoteBranch: string, { root }: { root: string }): WorktreePatch {
+  if (!lc.projectAbs) throw new Error(`${identifier} has no project dir`);
+  const projectAbs = lc.projectAbs;
+  const top = git(projectAbs, ['rev-parse', '--show-toplevel']);
+  if (!top.ok) throw new Error(`${projectAbs} is not inside a git repo: ${top.err}`);
   const repoTop = top.out;
-  const sub = relative(repoTop, realpathSync(lc.projectAbs));
+  const sub = relative(repoTop, realpathSync(projectAbs));
   const worktreePath = resolve(root, identifier, basename(repoTop));
-  const fields = (path, branch, pushBranch) => {
+  const fields = (path: string, branch: string, pushBranch: string | null): WorktreePatch => {
     const workdirAbs = sub ? join(path, sub) : path;
     return { worktreePath: path, repoTop, workdirAbs, workdirRel: relative(WORKSPACE_ROOT, workdirAbs), branch, pushBranch };
   };
@@ -138,13 +158,13 @@ export function adoptBranchWorktree(identifier, lc, remoteBranch, { root }) {
 
 /** Remove a merged issue's worktree. Refuses (and reports) when it has local changes. */
 /** Commits on the issue's branch that the default branch does not have (0 when unknown). */
-export function branchCommitsAhead(lc) {
+export function branchCommitsAhead(lc: Pick<LifecycleRecord, 'repoTop' | 'branch'> | null | undefined): number {
   if (!lc?.repoTop || !lc.branch) return 0;
   const r = git(lc.repoTop, ['rev-list', '--count', `origin/HEAD..${lc.branch}`]);
   return r.ok ? Number(r.out) || 0 : 0;
 }
 
-export function removeIssueWorktree(lc) {
+export function removeIssueWorktree(lc: LifecycleRecord): { ok: boolean; skipped?: boolean; reason?: string } {
   // A worktree the QA adapter made (e.g. a local preview env) goes the adapter's way.
   if (lc.externalWorktree) {
     const res = qaAdapter.releaseWorktree?.(lc);
@@ -161,7 +181,7 @@ export function removeIssueWorktree(lc) {
  * at <root>/<ID>-release-fix/<repo>. Reuses it when it already exists.
  * Returns the lifecycle patch: { worktreePath, repoTop, workdirAbs, workdirRel, branch, pushBranch }.
  */
-export function releaseFixWorktree(identifier, repoTop, { root }) {
+export function releaseFixWorktree(identifier: string, repoTop: string, { root }: { root: string }): WorktreePatch {
   const branch = `fix/${identifier.toLowerCase()}-release`;
   const worktreePath = resolve(root, `${identifier}-release-fix`, basename(repoTop));
   if (!existsSync(worktreePath)) {

@@ -42,6 +42,10 @@ export interface QaResult {
   stats?: unknown;
   pid?: number;
   stallFlagged?: boolean;
+  /** The running QA process's log (qa-running). */
+  logPath?: string;
+  startedAt?: IsoTime;
+  args?: string[];
 }
 
 /** The QA env issue-miner created for the issue (a branch-deploy env). */
