@@ -17,18 +17,131 @@
 import { GITHUB_OWNER } from './config.js';
 import { generatedPromptLines } from './generated.js';
 import { qaValueLines } from './qa-value.js';
+import type { RebaseRecord, ReleaseCheck, ReleaseDeploy, ReleaseRecord, StackParent } from './types.js';
+import type { ReleaseStage } from './release.js';
+
+/** The issue as a prompt shows it (stages.ts builds it from the lifecycle record). */
+export interface PromptIssue {
+  identifier: string;
+  title?: string;
+  description?: string;
+  url?: string;
+  labels?: string[];
+  state?: string;
+  comments?: { author: string; at: string; body: string }[];
+  attachments?: { title?: string; url: string }[];
+}
+
+/**
+ * What a stage's prompt knows beyond the issue (stages.ts launchStage). Every field is
+ * optional: each builder reads its own. The QA adapter's promptContext adds its own fields.
+ */
+export interface StageContext {
+  projectRel?: string;
+  workdir?: string | null;
+  branch?: string | null;
+  pushBranch?: string | null;
+  resumed?: boolean;
+  linearState?: string | null;
+  prUrl?: string | null;
+  fixRound?: number;
+  qaRound?: number;
+  reviewPath?: string;
+  reviewSummary?: string | null;
+  reviewNeedsHuman?: string[] | null;
+  planPath?: string;
+  triagePath?: string;
+  hasPlan?: boolean;
+  qaBriefPath?: string;
+  prSkill?: string | null;
+  draftPr?: boolean;
+  rebase?: RebaseRecord | null;
+  stackParent?: StackParent | null;
+  stackOthers?: StackParent[];
+  diffBase?: string | null;
+  reviewSkills?: string[];
+  checklistSkills?: string[];
+  missedLines?: string[];
+  missedReviewLines?: string[];
+  qaVerdict?: string | null;
+  steerLines?: string[];
+  qaResultPath?: string;
+  qaReport?: string | null;
+  qaBriefExtra?: string[];
+  qaCostHint?: string | null;
+  /** The adapter's last line for a QA fix (what happens after the push). */
+  qaFixAfterPush?: string | null;
+  unattended?: boolean;
+  lastReview?: { round: number; head: string; findings: unknown[] } | null;
+  checksPassedLines?: string[];
+  reviewRules?: Record<string, unknown>;
+  qaValue?: { lowValueSkip?: boolean; override?: string | null; costHint?: string | null; signals?: unknown; record?: unknown };
+  fixNits?: boolean;
+  generatedTouched?: string[];
+  pushFixes?: boolean;
+  // release-monitoring / release-fixing
+  release?: Partial<ReleaseRecord> & { failure?: Partial<ReleaseCheck> };
+  stageCfg?: Partial<ReleaseStage> | null;
+  checkIndex?: number;
+  checksTotal?: number;
+  windowEnd?: string;
+  monitorSkill?: string | null;
+  prNumber?: string | null;
+  releaseCheckPath?: string;
+  releaseFixPath?: string;
+  releaseNotes?: string[];
+  // QA report (qa-done)
+  verdict?: string;
+  logPath?: string;
+  runDir?: string | null;
+  [adapterField: string]: unknown;
+}
+
+/** A GitHub PR as the one-off job prompts show it (jobs.ts JobPr, or a PR the watch found). */
+export interface PromptPr {
+  repo: string;
+  number: number;
+  url: string;
+  title?: string;
+  body?: string;
+  state?: string;
+  author?: string;
+  headRefName?: string;
+  baseRefName?: string;
+  isDraft?: boolean;
+  linearId?: string | null;
+  labels?: string[];
+}
+
+/** What a job prompt knows beyond the PR. */
+export interface JobPromptContext {
+  workdir?: string | null;
+  projectRel?: string;
+  agent?: unknown;
+  worktree?: { path: string; alias?: string } | null;
+  reviewRules?: Record<string, unknown>;
+  comment?: boolean;
+  note?: string | null;
+  reviewSkills?: string[];
+  [adapterField: string]: unknown;
+}
+
+type Line = string | null;
+
+/** A review finding as the review JSON holds it. */
+interface Finding { severity?: string; file?: string; line?: number; problem?: string; suggestion?: string }
 
 const COMMENT_MAX = 1500;
 const COMMENTS_MAX = 8000;
 
-function discussion(issue) {
-  const lines = [];
+function discussion(issue: PromptIssue): string[] {
+  const lines: string[] = [];
   if (issue.attachments?.length) {
     lines.push('', 'Linked on the issue:', ...issue.attachments.map((a) => `- ${a.title ? `${a.title}: ` : ''}${a.url}`));
   }
   if (issue.comments?.length) {
     let budget = COMMENTS_MAX;
-    const rendered = [];
+    const rendered: string[] = [];
     // Newest comments matter most ("done", "moved to …"): keep them when trimming.
     for (const c of [...issue.comments].reverse()) {
       const body = c.body.length > COMMENT_MAX ? `${c.body.slice(0, COMMENT_MAX)}…` : c.body;
@@ -47,7 +160,7 @@ export const NO_LINEAR_WRITES = 'Do NOT write to Linear (no comments, no status/
 const CONVENTIONS = `Conventions: follow the repo's AGENTS.md / CLAUDE.md. Read the one at the repo root and the ones in the directories of the files you change (e.g. api/AGENTS.md) before writing or reviewing code; they win over general habits.`;
 
 /** "Run the repo's review skills" for a review prompt, or null when it has none. */
-function reviewSkillsLine(skills) {
+function reviewSkillsLine(skills: string[] | undefined): Line {
   if (!skills?.length) return null;
   return `Required: run this repo's review skill${skills.length > 1 ? 's' : ''} ${skills.map((s) => `/${s}`).join(', ')} (Skill tool) on this branch's diff — for a skill that takes a scope, the branch (\`origin/main...HEAD\`), not a PR number. ${skills.length > 1 ? 'They encode' : 'It encodes'} the repo's rules and reviewer agents; issue-miner checks the session ran ${skills.length > 1 ? 'them' : 'it'}. Include every finding ${skills.length > 1 ? 'they report' : 'it reports'}, keeping ${skills.length > 1 ? 'their' : 'its'} severity (🔴 blocking, 🟡 should-fix, 🟢 nit): do not drop, merge away or downgrade one.`;
 }
@@ -57,7 +170,7 @@ function reviewSkillsLine(skills) {
  * the repo's review checklists, the AGENTS.md of each changed dir, lint / typecheck / tests,
  * words against code, and the repo's known misses.
  */
-export function selfCheckLines(ctx = {}) {
+export function selfCheckLines(ctx: StageContext = {}): string[] {
   const lists = (ctx.checklistSkills ?? []).map((n) => `.claude/skills/${n}/SKILL.md`);
   return [
     `Before your last commit, check your own work the way the reviewer will — what you leave comes back as a fix round, or reaches the developer:`,
@@ -72,7 +185,7 @@ export function selfCheckLines(ctx = {}) {
   ];
 }
 
-export function header(issue, { projectRel, steerLines = [] } = {}) {
+export function header(issue: PromptIssue, { projectRel, steerLines = [] }: { projectRel?: string; steerLines?: string[] } = {}): string {
   const labels = issue.labels?.length ? issue.labels.join(', ') : '(none)';
   return [
     `Linear issue ${issue.identifier}: ${issue.title}`,
@@ -92,11 +205,11 @@ export function header(issue, { projectRel, steerLines = [] } = {}) {
 }
 
 // Where the code lives: the issue's own worktree when enabled, else the project dir.
-function workdirOf(ctx) {
+function workdirOf(ctx: StageContext): string | undefined {
   return ctx.workdir ?? ctx.projectRel;
 }
 
-export function worktreeLines(ctx) {
+export function worktreeLines(ctx: StageContext): Line[] {
   if (!ctx.workdir || ctx.workdir === ctx.projectRel) return [];
   return [
     `WORKDIR: ${ctx.workdir} — a dedicated git worktree, already on branch \`${ctx.branch}\`. Do all reads, edits, commits and pushes there; do NOT touch ${ctx.projectRel} and do NOT switch branches.`,
@@ -112,8 +225,8 @@ export function worktreeLines(ctx) {
 }
 
 /** What a stacked issue's sessions must know: the blocker branch it sits on, other PRs it builds on. */
-export function stackLines(ctx) {
-  const lines = [];
+export function stackLines(ctx: StageContext): string[] {
+  const lines: string[] = [];
   const p = ctx.stackParent;
   if (p && !p.merged) {
     lines.push(`STACKED: this branch starts from \`${p.branch}\`, the open PR of ${p.id} (${p.prUrl}), which is not merged yet. Its changes are already in your branch: build on them, do not change or revert them (if they need a fix, say so in your final message). This issue's own work is \`git log origin/${p.branch}..HEAD\`.`);
@@ -127,9 +240,9 @@ export function stackLines(ctx) {
 }
 
 /** opening-pr: where a stacked PR points, and the merge order. */
-function stackedPrLines(ctx) {
+function stackedPrLines(ctx: StageContext): string[] {
   const p = ctx.stackParent;
-  const lines = [];
+  const lines: string[] = [];
   if (p && !p.merged) {
     lines.push(`Required: this PR is STACKED on ${p.prUrl}. Open it against that branch (\`gh pr create --base ${p.branch} …\`, even if the repo's PR skill says otherwise), so its diff shows only this issue's commits, and start the body with "Stacked on ${p.prUrl} (${p.id}): merge that one first."`);
   } else if (p?.merged && p.head) {
@@ -139,7 +252,7 @@ function stackedPrLines(ctx) {
   return lines;
 }
 
-export function unattendedLine(ctx) {
+export function unattendedLine(ctx: StageContext): Line {
   if (!ctx.unattended) return null;
   return [
     `You run unattended: nobody will answer questions. Make reasonable assumptions, note them in your final message, and finish the stage.`,
@@ -147,11 +260,11 @@ export function unattendedLine(ctx) {
   ].join('\n');
 }
 
-export function join(lines) {
+export function join(lines: Line[]): string {
   return lines.filter((line) => line !== null).join('\n');
 }
 
-export function buildTriagePrompt(issue, ctx = {}) {
+export function buildTriagePrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   const dir = workdirOf(ctx);
   const id = issue.identifier;
   return join([
@@ -185,7 +298,7 @@ export function buildTriagePrompt(issue, ctx = {}) {
   ]);
 }
 
-export function buildPlanningPrompt(issue, ctx = {}) {
+export function buildPlanningPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   return join([
     header(issue, ctx),
     '',
@@ -199,7 +312,7 @@ export function buildPlanningPrompt(issue, ctx = {}) {
   ]);
 }
 
-export function buildCodingPrompt(issue, ctx = {}) {
+export function buildCodingPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   return join([
     header(issue, ctx),
     '',
@@ -222,7 +335,7 @@ export function buildCodingPrompt(issue, ctx = {}) {
  * grade. Severity is per issue, so a real bug cannot hide behind a "minor"
  * overall verdict.
  */
-function reviewMethodLines(target, { repoSkills = [] } = {}) {
+function reviewMethodLines(target: string, { repoSkills = [] }: { repoSkills?: string[] } = {}): string[] {
   // The repo's own review skill already runs its reviewer agents on the diff: running
   // /code-review (its own reviewer agents) on top doubled the cost of every first review.
   const method = repoSkills.length
@@ -240,7 +353,7 @@ function reviewMethodLines(target, { repoSkills = [] } = {}) {
   ];
 }
 
-function gradingLines() {
+function gradingLines(): string[] {
   return [
     `Grade every issue — the grade decides what gets fixed before the PR opens:`,
     `- "blocking": a correctness bug, wrong or partial side effect, data-integrity risk, security issue, unmet acceptance criterion.`,
@@ -258,10 +371,11 @@ function gradingLines() {
  * round 0, so this is a short check, cheap enough for a smaller model
  * (stageModels["re-reviewing"]).
  */
-export function buildReReviewPrompt(issue, ctx = {}) {
+export function buildReReviewPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   const dir = workdirOf(ctx);
   const prev = ctx.lastReview;
-  const finding = (i) => `- [${i.severity}] ${i.file ?? '?'}${i.line ? `:${i.line}` : ''} — ${i.problem}${i.suggestion ? ` → ${i.suggestion}` : ''}`;
+  if (!prev) throw new Error(`${issue.identifier}: a follow-up review needs the previous round's findings`);
+  const finding = (i: Finding) => `- [${i.severity}] ${i.file ?? '?'}${i.line ? `:${i.line}` : ''} — ${i.problem}${i.suggestion ? ` → ${i.suggestion}` : ''}`;
   return join([
     header(issue, ctx),
     '',
@@ -270,7 +384,7 @@ export function buildReReviewPrompt(issue, ctx = {}) {
     unattendedLine(ctx),
     `The review of round ${prev.round} found the issues below; a fixing session then addressed them in the commits after ${prev.head.slice(0, 12)}. Verify the fixes — do NOT review the whole branch again, round 0 did that.`,
     `Previous findings:`,
-    ...prev.findings.map(finding),
+    ...(prev.findings as Finding[]).map(finding),
     '',
     `1. The fix commits: \`git -C ${dir} log --oneline ${prev.head}..HEAD\` and \`git -C ${dir} diff ${prev.head}..HEAD\`.`,
     `2. For each previous finding: is it fixed, correctly and completely (read the code around it, and the test that covers it)? One that is not stays in your findings with its grade; one that is fixed is left out.`,
@@ -290,7 +404,7 @@ export function buildReReviewPrompt(issue, ctx = {}) {
   ]);
 }
 
-function reviewJsonLines(extra = []) {
+function reviewJsonLines(extra: string[] = []): string[] {
   return [
     `Use this exact JSON shape:`,
     '```json',
@@ -306,7 +420,7 @@ function reviewJsonLines(extra = []) {
   ];
 }
 
-export function buildReviewPrompt(issue, ctx = {}) {
+export function buildReviewPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   const dir = workdirOf(ctx);
   return join([
     header(issue, ctx),
@@ -316,7 +430,7 @@ export function buildReviewPrompt(issue, ctx = {}) {
     unattendedLine(ctx),
     `You are reviewing this branch with fresh eyes: read the code as it stands, and judge it against the Linear issue above.`,
     ctx.diffBase
-      ? `Diff to review: \`git -C ${dir} diff ${ctx.diffBase}...HEAD\` — only this issue's commits: the branch is stacked on ${ctx.stackParent.id}'s PR, whose changes are not under review here.`
+      ? `Diff to review: \`git -C ${dir} diff ${ctx.diffBase}...HEAD\` — only this issue's commits: the branch is stacked on ${ctx.stackParent?.id}'s PR, whose changes are not under review here.`
       : `Diff to review: \`git -C ${dir} diff $(git -C ${dir} rev-parse --abbrev-ref origin/HEAD)...HEAD\`. Fall back to \`git -C ${dir} diff origin/main...HEAD\` if needed.`,
     reviewSkillsLine(ctx.reviewSkills),
     ...(ctx.checksPassedLines ?? []),
@@ -335,7 +449,7 @@ export function buildReviewPrompt(issue, ctx = {}) {
  * the PR as it is now (QA fixes included), in a fresh session at the repo root. Its findings
  * get one fix round (pushed) and a short follow-up check before the PR is marked ready.
  */
-export function buildFinalReviewPrompt(issue, ctx = {}) {
+export function buildFinalReviewPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   const dir = workdirOf(ctx);
   return join([
     header(issue, ctx),
@@ -359,7 +473,7 @@ export function buildFinalReviewPrompt(issue, ctx = {}) {
   ]);
 }
 
-export function buildFixPrompt(issue, ctx = {}) {
+export function buildFixPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   return join([
     header(issue, ctx),
     '',
@@ -381,7 +495,7 @@ export function buildFixPrompt(issue, ctx = {}) {
   ]);
 }
 
-export function buildPrFixPrompt(issue, ctx = {}) {
+export function buildPrFixPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   return join([
     header(issue, ctx),
     '',
@@ -397,7 +511,7 @@ export function buildPrFixPrompt(issue, ctx = {}) {
   ]);
 }
 
-export function buildOpeningPrPrompt(issue, ctx = {}) {
+export function buildOpeningPrPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   return join([
     header(issue, ctx),
     '',
@@ -419,7 +533,7 @@ export function buildOpeningPrPrompt(issue, ctx = {}) {
 }
 
 /** Generic briefing for a one-off `qa <pr>` job: write the brief only. */
-export function buildJobQaBriefPrompt(pr, ctx = {}) {
+export function buildJobQaBriefPrompt(pr: PromptPr, ctx: JobPromptContext = {}): string {
   return join([
     ...jobHeader(pr),
     '',
@@ -442,7 +556,7 @@ export function buildJobQaBriefPrompt(pr, ctx = {}) {
 // Settled before any test env is created: a run that can only end BLOCKED costs an env and a run.
 const BLOCKED_BRIEF_LINE = 'Before writing the brief, check each precondition the scenarios that matter need (an env var, feature flag, secret, template, queue binding, external account): is it set for the test env on the PR branch (e.g. `git grep <NAME>` in the repo\'s deploy config) or can the QA run set it itself? Use mode "blocked" when one is missing and nothing the QA run may do provides it, so no scenario that matters could pass: "reason" says which and why, "needs" lists what must be provided. No env is created then. Missing setup for a side scenario only is not "blocked": write the brief and say which scenarios are NOT TESTABLE.';
 
-export function buildQaBriefPrompt(issue, ctx = {}) {
+export function buildQaBriefPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   return join([
     header(issue, ctx),
     '',
@@ -453,7 +567,7 @@ export function buildQaBriefPrompt(issue, ctx = {}) {
     `Read the PR with \`gh pr view ${ctx.prUrl} --json title,body,files\` and \`gh pr diff ${ctx.prUrl}\`, and use the Linear issue above. Where a scenario needs setup that may not exist in the test environment, say so, so the QA agent marks it NOT TESTABLE instead of forcing it.`,
     ctx.qaReport ? `This is a re-run after fixes. Previous QA report — verify those failures are gone, plus the original scenarios:\n${ctx.qaReport}` : null,
     ...(ctx.qaBriefExtra ?? []),
-    ...(ctx.qaReport ? [] : qaValueLines(ctx.qaValue)),
+    ...(ctx.qaReport ? [] : qaValueLines(ctx.qaValue as Parameters<typeof qaValueLines>[0])),
     '',
     `When done, WRITE ${ctx.qaBriefPath} with this exact JSON shape:`,
     '```json',
@@ -470,7 +584,7 @@ export function buildQaBriefPrompt(issue, ctx = {}) {
  * After a QA run with a real verdict and qa.report on: post the result on the PR.
  * issue = { identifier, title }; jobs may have no identifier.
  */
-export function buildQaReportPrompt(issue, ctx = {}) {
+export function buildQaReportPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   return join([
     issue.identifier ? `Linear issue ${issue.identifier}: ${issue.title}` : null,
     `PR under test: ${ctx.prUrl}`,
@@ -484,7 +598,7 @@ export function buildQaReportPrompt(issue, ctx = {}) {
   ]);
 }
 
-export function buildQaFixPrompt(issue, ctx = {}) {
+export function buildQaFixPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   return join([
     header(issue, ctx),
     '',
@@ -503,7 +617,7 @@ export function buildQaFixPrompt(issue, ctx = {}) {
  * Standalone PR review — used by the watch loop when a new/changed PR is
  * detected in a tracked repo. Not part of the per-issue lifecycle.
  */
-export function buildPrReviewPrompt(pr, ctx = {}) {
+export function buildPrReviewPrompt(pr: PromptPr, ctx: JobPromptContext = {}): string {
   const { projectRel, agent, worktree } = ctx;
   return join([
     `GitHub PR #${pr.number} in ${pr.repo}: ${pr.title}`,
@@ -525,7 +639,7 @@ export function buildPrReviewPrompt(pr, ctx = {}) {
   ]);
 }
 
-export function jobHeader(pr) {
+export function jobHeader(pr: PromptPr): Line[] {
   return [
     `GitHub PR ${pr.repo}#${pr.number}: ${pr.title}`,
     `URL: ${pr.url}`,
@@ -544,7 +658,7 @@ export function jobHeader(pr) {
  * One-off review of any PR (`issue-miner review <pr>`). Read-only: findings go
  * to a file, and on the PR only when the requester asked for `--comment`.
  */
-export function buildJobReviewPrompt(pr, ctx = {}) {
+export function buildJobReviewPrompt(pr: PromptPr, ctx: JobPromptContext = {}): string {
   const ref = `${pr.number} --repo ${pr.repo}`;
   return join([
     ...jobHeader(pr),
@@ -572,15 +686,15 @@ export function buildJobReviewPrompt(pr, ctx = {}) {
 export const buildPrompt = buildCodingPrompt;
 
 /** release-monitoring: one time-bound check of a fresh deploy; writes a verdict, changes nothing. */
-export function buildReleaseCheckPrompt(issue, ctx = {}) {
+export function buildReleaseCheckPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   const rel = ctx.release ?? {};
   const stage = ctx.stageCfg ?? { name: rel.stage };
-  const deploy = rel.deploy ?? {};
+  const deploy: Partial<ReleaseDeploy> = rel.deploy ?? {};
   const previous = (rel.checks ?? []).map((c, i) => `- check ${i + 1} (${c.at.slice(11, 16)} UTC): ${c.verdict} — ${c.summary}`);
   return join([
     header(issue, ctx),
     '',
-    `STAGE: RELEASE CHECK — ${stage.name}, check ${ctx.checkIndex + 1} of ${ctx.checksTotal}`,
+    `STAGE: RELEASE CHECK — ${stage.name}, check ${(ctx.checkIndex ?? 0) + 1} of ${ctx.checksTotal}`,
     unattendedLine(ctx),
     `The PR ${ctx.prUrl} was merged (merge commit ${rel.mergeSha}) and has been deployed to **${stage.name}**${rel.tag ? ` in release ${rel.tag}` : ''}.`,
     deploy.finishedAt ? `Deploy finished at ${deploy.finishedAt} (commit ${deploy.sha}); this check covers up to ${ctx.windowEnd}.` : null,
@@ -602,9 +716,9 @@ export function buildReleaseCheckPrompt(issue, ctx = {}) {
 }
 
 /** release-fixing: a draft PR that reverts (or fixes forward) a change that regressed after deploy. */
-export function buildReleaseFixPrompt(issue, ctx = {}) {
+export function buildReleaseFixPrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   const rel = ctx.release ?? {};
-  const last = [...(rel.checks ?? [])].reverse().find((c) => c.verdict === 'regression') ?? rel.failure ?? {};
+  const last: Partial<ReleaseCheck> = [...(rel.checks ?? [])].reverse().find((c) => c.verdict === 'regression') ?? rel.failure ?? {};
   return join([
     header(issue, ctx),
     '',
@@ -624,7 +738,7 @@ export function buildReleaseFixPrompt(issue, ctx = {}) {
 }
 
 /** pr-rebasing: resolve the conflicts of a rebase on the base branch, locally; issue-miner pushes. */
-export function buildRebasePrompt(issue, ctx = {}) {
+export function buildRebasePrompt(issue: PromptIssue, ctx: StageContext = {}): string {
   const rb = ctx.rebase ?? {};
   const base = rb.base ?? 'main';
   return join([

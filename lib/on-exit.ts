@@ -19,6 +19,51 @@ import { findPrForIssue, prUrlsIn, prHeadOid } from './gh.js';
 import { prRef } from './links.js';
 import { gateChecks } from './checks.js';
 import { notify } from './notifier.js';
+import type { Config, LifecyclePatch, LifecycleRecord, RebaseRecord, ReleaseCheck, ReleaseRecord, State } from './types.js';
+
+/** A finding of a review file (state/reviews/<ID>.json). */
+interface ReviewIssue { severity?: string; file?: string; line?: number; problem?: string; suggestion?: string; needsHuman?: boolean }
+/** A review file (lib/reviews.js). */
+interface Review { summary?: string; hasIssues?: boolean; severity?: string; issues?: ReviewIssue[]; [more: string]: unknown }
+
+const reviewOf = (identifier: string) => readReview(identifier) as Review | null;
+const fixableOf = (review: Review | null) => fixableIssues(review) as ReviewIssue[];
+const humanOf = (review: Review | null) => humanIssues(review) as ReviewIssue[];
+const skillsMissed = (required: string[] | undefined, identifier: string) => missingSkills(required, latestLog(identifier)) as string[];
+
+/** One move a stage may make: its target and when (TRANSITIONS). */
+export interface Transition { to: State; when: string }
+
+/**
+ * The watch-level helpers a handler calls (lib/cli/*.js): passed in by `on-exit` so this
+ * module does not import the CLI.
+ */
+export interface ExitDeps {
+  needsHuman: (identifier: string, reason: string, cfg: Config, patch?: LifecyclePatch) => Promise<unknown>;
+  startQa: (identifier: string, lc: LifecycleRecord, cfg: Config) => (LifecyclePatch & { state: State; abort?: undefined }) | { abort: string };
+  redeployQa: (identifier: string, lc: LifecycleRecord, cfg: Config) => LifecyclePatch | null;
+  readyAfterQa: (identifier: string, prUrl: string | null | undefined, cfg: Config, why: string) => unknown;
+  releaseStagePassed: (rel: ReleaseRecord, cfg: Config) => { release: ReleaseRecord; state: State };
+  stateAfterTriage: (item: LifecycleRecord, cfg: Config) => State;
+  afterPrOpened: (cfg: Config) => State;
+  truncateText: (str: string | undefined, n: number) => string;
+}
+
+/** What a stage's handler gets: the issue, the patch it fills, the default next state. */
+export interface ExitContext {
+  identifier: string;
+  lc: LifecycleRecord;
+  cfg: Config;
+  patch: LifecyclePatch;
+  fixRound: number;
+  next: State;
+  deps: ExitDeps;
+}
+
+/** The next state (relaunch: the same stage once more), or stop: the handler already handed the issue over. */
+export type ExitResult = { next: State; relaunch?: boolean; stop?: undefined } | { stop: true };
+
+export type ExitHandler = (ctx: ExitContext) => Promise<ExitResult>;
 
 /**
  * What happens when an agent stage's session exits cleanly (`issue-miner on-exit`): the
@@ -38,14 +83,14 @@ import { notify } from './notifier.js';
  * Commits on HEAD past `base` plus 1 for uncommitted changes; null when git cannot tell (then
  * the caller goes on as before).
  */
-export function branchChanges(dir, base) {
+export function branchChanges(dir: string, base: string): number | null {
   const ahead = spawnSync('git', ['-C', dir, 'rev-list', '--count', `${base}..HEAD`], { encoding: 'utf8' });
   const dirty = spawnSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8' });
   if (ahead.status !== 0 || dirty.status !== 0) return null;
   return (Number(ahead.stdout.trim()) || 0) + (dirty.stdout.trim() ? 1 : 0);
 }
 
-export const TRANSITIONS = {
+export const TRANSITIONS: Partial<Record<State, Transition[]>> = {
   triaging: [
     { to: 'coding', when: 'triage says implement (plan gate off, or the plan is approved)' },
     { to: 'planning', when: 'triage says implement and the plan gate is on' },
@@ -110,8 +155,8 @@ export const TRANSITIONS = {
 };
 
 /** Is `from → to` one of the moves TRANSITIONS lists? Stages without handlers keep their state. */
-export function allowedTransition(from, to) {
-  const list = TRANSITIONS[from];
+export function allowedTransition(from: string, to: string): boolean {
+  const list = TRANSITIONS[from as State];
   if (!list) return to === from;
   return list.some((t) => t.to === to);
 }
@@ -120,7 +165,7 @@ export function allowedTransition(from, to) {
  * Check a move against TRANSITIONS: a move it does not list is a bug in a handler. Under
  * ISSUE_MINER_STRICT_MACHINE (the tests) it throws; otherwise it is logged and kept.
  */
-export function checkTransition(identifier, from, to) {
+export function checkTransition(identifier: string, from: string, to: State): State {
   if (allowedTransition(from, to)) return to;
   const msg = `unexpected transition ${from} → ${to} (not in lib/on-exit.js TRANSITIONS)`;
   if (process.env.ISSUE_MINER_STRICT_MACHINE) throw new Error(msg);
@@ -128,8 +173,8 @@ export function checkTransition(identifier, from, to) {
   return to;
 }
 
-export const ON_EXIT_HANDLERS = {
-  'triaging': async function onTriaging(ctx) {
+export const ON_EXIT_HANDLERS: Partial<Record<State, ExitHandler>> = {
+  'triaging': async function onTriaging(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -154,12 +199,12 @@ export const ON_EXIT_HANDLERS = {
         Object.assign(patch, adoptBranchWorktree(identifier, lc, triage.branch, cfg.worktrees));
       } catch (err) {
         next = 'on-hold';
-        patch.attention = `cannot resume on ${triage.branch}: ${err.message}`;
+        patch.attention = `cannot resume on ${triage.branch}: ${(err as Error).message}`;
         return { next, relaunch };
       }
       patch.resumedFrom = { stage: triage.stage, branch: triage.branch, linearState: lc.linearState ?? null };
       if (triage.prUrl) patch.prUrl = triage.prUrl;
-      next = RESUME_STAGES[triage.stage] ?? afterPrOpened(cfg);
+      next = (RESUME_STAGES as Record<string, State | null | undefined>)[triage.stage] ?? afterPrOpened(cfg);
       logEvent(identifier, 'info', `triage: resume ${triage.branch}${triage.prUrl ? ` (${triage.prUrl})` : ''} at "${triage.stage}" — ${triage.summary}`);
     } else if (triage.verdict === 'already-done') {
       logEvent(identifier, 'info', `triage: already done — ${describeTriage(triage)}`);
@@ -175,7 +220,7 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'planning': async function onPlanning(ctx) {
+  'planning': async function onPlanning(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -185,7 +230,7 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'coding': async function onCoding(ctx) {
+  'coding': async function onCoding(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -202,13 +247,13 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'reviewing': async function onReviewing(ctx) {
+  'reviewing': async function onReviewing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
     let relaunch = false;
     // The required review skills did not run: once more, with that said, before anything else.
-    const skipped = missingSkills(lc.reviewRequired, latestLog(identifier));
+    const skipped = skillsMissed(lc.reviewRequired, identifier);
     if (skipped.length && !lc.reviewRetry) {
       logEvent(identifier, 'info', `review: required skill(s) not run (${skipped.map((n) => `/${n}`).join(', ')}) — reviewing again`);
       patch.reviewRetry = skipped;
@@ -218,7 +263,7 @@ export const ON_EXIT_HANDLERS = {
       return { next, relaunch };
     }
     patch.reviewRetry = null;
-    let review = readReview(identifier);
+    let review = reviewOf(identifier);
     const reviewedDir = [lc.workdirAbs, lc.worktreePath, lc.projectAbs].find((d) => d && existsSync(d));
     // Generated files edited by hand: blocking whatever the reviewer said (it may even have asked for it).
     if (review && reviewedDir) {
@@ -230,7 +275,7 @@ export const ON_EXIT_HANDLERS = {
           ...review,
           hasIssues: true,
           severity: 'blocking',
-          issues: [...(review.issues ?? []).filter((i) => !files.has(i?.file)), ...generatedFindings(touched, base)],
+          issues: [...(review.issues ?? []).filter((i) => !files.has(i?.file ?? '')), ...generatedFindings(touched, base)],
         };
         writeReview(identifier, review);
         logEvent(identifier, 'info', `review: generated file(s) edited by hand → blocking: ${[...files].join(', ')}`);
@@ -238,21 +283,21 @@ export const ON_EXIT_HANDLERS = {
     }
     patch.reviewSummary = review?.summary ?? null;
     patch.reviewOpen = false;
-    const human = humanIssues(review);
+    const human = humanOf(review);
     patch.reviewNeedsHuman = human.length
       ? human.map((i) => `${i.file ?? '?'}${i.line ? `:${i.line}` : ''} — ${i.problem}`)
       : null;
-    if (human.length) logEvent(identifier, 'info', `review: ${human.length} finding(s) need a person (listed on the PR): ${truncateText(human[0].problem, 120)}`);
-    const fixable = fixableIssues(review);
+    if (human.length) logEvent(identifier, 'info', `review: ${human.length} finding(s) need a person (listed on the PR): ${truncateText(human[0]?.problem, 120)}`);
+    const fixable = fixableOf(review);
     // What the next round (after fixing) verifies instead of re-reviewing everything
     // (the nits too when the fixer handles them).
-    const toVerify = cfg.review?.fixNits ? [...fixable, ...(review?.issues ?? []).filter((i) => i?.severity === 'nit' && !i?.needsHuman)] : fixable;
+    const toVerify: ReviewIssue[] = cfg.review?.fixNits ? [...fixable, ...(review?.issues ?? []).filter((i) => i?.severity === 'nit' && !i?.needsHuman)] : fixable;
     const head = reviewedDir ? spawnSync('git', ['-C', reviewedDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() : null;
     patch.lastReview = fixable.length && head
       ? { round: fixRound, head, findings: toVerify.map(({ severity, file, line, problem, suggestion }) => ({ severity, file, line, problem, suggestion })) }
       : null;
     if (!reviewBlocks(review)) {
-      console.log(chalk.green(`[on-exit] review ${identifier}: clean (${review.summary ?? 'no summary'})`));
+      console.log(chalk.green(`[on-exit] review ${identifier}: clean (${review?.summary ?? 'no summary'})`));
       logEvent(identifier, 'info', `review round ${fixRound}: nothing to fix${review?.issues?.length ? ` (${review.issues.length} nit/needs-a-person finding(s))` : ''}`);
       next = 'opening-pr';
     } else if (fixRound >= cfg.maxFixRounds) {
@@ -267,12 +312,12 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'final-reviewing': async function onFinalReviewing(ctx) {
+  'final-reviewing': async function onFinalReviewing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
     let relaunch = false;
-    const skipped = missingSkills(lc.reviewRequired, latestLog(identifier));
+    const skipped = skillsMissed(lc.reviewRequired, identifier);
     if (skipped.length && !lc.reviewRetry) {
       logEvent(identifier, 'info', `final review: required skill(s) not run (${skipped.map((n) => `/${n}`).join(', ')}) — reviewing again`);
       patch.reviewRetry = skipped;
@@ -282,10 +327,10 @@ export const ON_EXIT_HANDLERS = {
       return { next, relaunch };
     }
     patch.reviewRetry = null;
-    const review = readReview(identifier);
-    const fixable = fixableIssues(review);
+    const review = reviewOf(identifier);
+    const fixable = fixableOf(review);
     const nits = (review?.issues ?? []).filter((i) => i?.severity === 'nit');
-    const human = humanIssues(review);
+    const human = humanOf(review);
     const round = lc.finalRound ?? 0;
     const dir = [lc.worktreePath, lc.workdirAbs, lc.projectAbs].find((d) => d && existsSync(d));
     const head = dir ? spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() : null;
@@ -303,7 +348,7 @@ export const ON_EXIT_HANDLERS = {
     }
     next = 'pr-open';
     if (fixable.length) {
-      patch.attention = `final review: ${fixable.length} finding(s) left after its fix round — ${truncateText(fixable[0].problem, 140)}${fixable.length > 1 ? ' …' : ''} (\`issue-miner lifecycle\`); the PR stays a draft`;
+      patch.attention = `final review: ${fixable.length} finding(s) left after its fix round — ${truncateText(fixable[0]?.problem, 140)}${fixable.length > 1 ? ' …' : ''} (\`issue-miner lifecycle\`); the PR stays a draft`;
       logEvent(identifier, 'info', `final review: ${fixable.length} finding(s) left after the fix round — over to you`);
     } else {
       logEvent(identifier, 'info', `final review: clean${nits.length ? ` (${nits.length} nit(s))` : ''}${human.length ? ` · ${human.length} need a person` : ''} — handing the PR over`);
@@ -313,7 +358,7 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'final-fixing': async function onFinalFixing(ctx) {
+  'final-fixing': async function onFinalFixing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -324,7 +369,7 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'fixing': async function onFixing(ctx) {
+  'fixing': async function onFixing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -336,7 +381,7 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'opening-pr': async function onOpeningPr(ctx) {
+  'opening-pr': async function onOpeningPr(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -376,24 +421,24 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'qa-briefing': async function onQaBriefing(ctx) {
+  'qa-briefing': async function onQaBriefing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
     let relaunch = false;
     const qa = startQa(identifier, lc, cfg);
-    if (qa.abort) {
+    if (qa.abort !== undefined) {
       logEvent(identifier, 'info', `QA not started: ${qa.abort}`);
       return { stop: true };
     }
     Object.assign(patch, qa);
-    next = patch.state;
+    next = qa.state;
     delete patch.state;
     clearQaBrief(identifier);
     return { next, relaunch };
     return { next, relaunch };
   },
-  'qa-fixing': async function onQaFixing(ctx) {
+  'qa-fixing': async function onQaFixing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -411,7 +456,7 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'pr-open': async function onPrOpen(ctx) {
+  'pr-open': async function onPrOpen(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -424,7 +469,7 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'pr-fixing': async function onPrFixing(ctx) {
+  'pr-fixing': async function onPrFixing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
@@ -437,15 +482,15 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'pr-rebasing': async function onPrRebasing(ctx) {
+  'pr-rebasing': async function onPrRebasing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
     let relaunch = false;
-    const rb = lc.rebase ?? {};
+    const rb: RebaseRecord = lc.rebase ?? {};
     const cannot = /^CANNOT REBASE:\s*(.*)/m.exec(sessionResultText(latestLog(identifier)) ?? '')?.[1];
     const dir = lc.worktreePath;
-    const res = cannot ? { ok: false, reason: cannot } : finishRebase({ dir, base: rb.base, remoteBranch: rb.branch, expectHead: rb.fromHead, noVerify: cfg.rebase.pushNoVerify });
+    const res = cannot ? { ok: false, reason: cannot } : finishRebase({ dir: dir!, base: rb.base!, remoteBranch: rb.branch!, expectHead: rb.fromHead!, noVerify: cfg.rebase.pushNoVerify });
     if (res.ok) {
       patch.rebase = { ...rb, toHead: res.head, how: 'session' };
       if (rb.stackOf) {
@@ -455,7 +500,7 @@ export const ON_EXIT_HANDLERS = {
           logEvent(identifier, rt.ok ? 'info' : 'error', rt.ok ? `${prRef(lc.prUrl)} now targets ${rb.retarget}` : `retargeting ${prRef(lc.prUrl)} to ${rb.retarget} failed: ${rt.out}`);
         }
       }
-      logEvent(identifier, 'info', `rebased on origin/${rb.base} (conflicts resolved) and pushed (${rb.fromHead?.slice(0, 7)} → ${res.head.slice(0, 7)})`);
+      logEvent(identifier, 'info', `rebased on origin/${rb.base} (conflicts resolved) and pushed (${rb.fromHead?.slice(0, 7)} → ${res.head?.slice(0, 7)})`);
     } else {
       patch.rebase = { ...rb, failed: res.reason };
       patch.attention = `${lc.prUrl ? prRef(lc.prUrl) : 'the PR'} conflicts with ${rb.base} and was not rebased: ${res.reason}`;
@@ -464,16 +509,17 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'release-monitoring': async function onReleaseMonitoring(ctx) {
+  'release-monitoring': async function onReleaseMonitoring(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
     let relaunch = false;
     const check = readReleaseCheck(identifier);
     clearReleaseCheck(identifier);
-    const rel = { ...lc.release };
-    const verdict = CHECK_VERDICTS.has(check?.verdict) ? check.verdict : 'inconclusive';
-    const entry = {
+    // A release-monitoring stage always has its release record (release-flow starts it).
+    const rel = { ...lc.release } as ReleaseRecord;
+    const verdict = check?.verdict && CHECK_VERDICTS.has(check.verdict) ? check.verdict : 'inconclusive';
+    const entry: ReleaseCheck = {
       at: new Date().toISOString(),
       verdict,
       summary: check?.summary ?? 'the check wrote no verdict',
@@ -493,7 +539,7 @@ export const ON_EXIT_HANDLERS = {
     const settles = rel.manualCheck && (!rel.deploy?.finishedAt || pastChecksWindow(rel.deploy.finishedAt, cfg.release.checksAt));
     delete rel.manualCheck;
     if (rel.checks.length < total && !settles) {
-      rel.nextCheckAt = checkTime(rel.deploy.finishedAt, cfg.release.checksAt[rel.checks.length]);
+      rel.nextCheckAt = checkTime(rel.deploy!.finishedAt!, cfg.release.checksAt[rel.checks.length]!);
       patch.release = rel;
       next = 'release-waiting';
     } else {
@@ -508,15 +554,15 @@ export const ON_EXIT_HANDLERS = {
     return { next, relaunch };
     return { next, relaunch };
   },
-  'release-fixing': async function onReleaseFixing(ctx) {
+  'release-fixing': async function onReleaseFixing(ctx: ExitContext): Promise<ExitResult> {
     const { identifier, lc, cfg, patch, fixRound, deps } = ctx;
     const { needsHuman, startQa, redeployQa, readyAfterQa, releaseStagePassed, stateAfterTriage, afterPrOpened, truncateText } = deps;
     let { next } = ctx;
     let relaunch = false;
-    let fix = null;
+    let fix: { prUrl?: string; kind?: string; summary?: string } | null = null;
     try { fix = JSON.parse(readFileSync(releaseFixPath(identifier), 'utf8')); } catch { /* fall back to the session's text */ }
     const prUrl = fix?.prUrl ?? prUrlsIn(sessionResultText(latestLog(identifier)))[0] ?? null;
-    const rel = { ...lc.release, fixPr: prUrl ? { url: prUrl, kind: fix?.kind ?? null, summary: fix?.summary ?? null, at: new Date().toISOString() } : null };
+    const rel = { ...(lc.release as ReleaseRecord), fixPr: prUrl ? { url: prUrl, kind: fix?.kind ?? null, summary: fix?.summary ?? null, at: new Date().toISOString() } : null };
     patch.release = rel;
     patch.attention = prUrl
       ? `draft ${fix?.kind ?? 'revert/fix'} PR for the ${rel.stage} regression: ${prUrl} — review it and merge it`
