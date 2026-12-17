@@ -45,6 +45,3 @@ export const BACKGROUND_STATES: ReadonlySet<State> = new Set(['qa-running', 'qa-
  * it needs a person.
  */
 export const END_STATES: ReadonlySet<State> = new Set(['merged', 'released', 'closed', 'done', 'aborted', 'failed', 'on-hold']);
-
-/** The pre-PR self-review loop, whose rounds `fixRound` counts against `maxFixRounds`. */
-export const SELF_REVIEW_LOOP: ReadonlySet<State> = new Set(['coding', 'reviewing', 'fixing']);
