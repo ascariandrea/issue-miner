@@ -5,10 +5,30 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { STATE_DIR, PKG_ROOT, CLI_BIN } from './config.js';
 import { getLifecycle } from './lifecycle.js';
 import { launchFile } from './commands/paperclip.js';
+import type { AgentProfile } from './config.js';
+
+/** An agent profile resolved for a launch: its name and args with tokens expanded. */
+export type Profile = AgentProfile & { name: string };
+
+export type TerminalApp = 'iterm' | 'terminal' | 'inline' | 'headless';
+
+/** What a launch returns: where the session runs, and how to find it again. */
+export interface SpawnResult {
+  /** iterm | terminal | inline | headless | paperclip | pass-through */
+  terminalApp: string;
+  agent?: string;
+  pid?: number;
+  logPath?: string;
+  sessionId?: string | null;
+  windowId?: string | null;
+  tabIndex?: number | null;
+}
+
+interface Launch { cwd: string; prompt: string; profile: Profile; identifier: string | null; run: string | null }
 
 const AGENT_BIN = CLI_BIN;
 
-const DEFAULT_AGENT = { name: 'claude', bin: 'claude', args: [], headlessArgs: [], promptMode: 'positional' };
+const DEFAULT_AGENT: Profile = { name: 'claude', bin: 'claude', args: [], headlessArgs: [], promptMode: 'positional' };
 
 /**
  * Open an interactive agent session.
@@ -37,7 +57,16 @@ export function spawnAgentSession({
   identifier = null,
   run = null,
   reviewPrompt = null,
-}) {
+}: {
+  cwd: string;
+  prompt: string;
+  terminalApp?: TerminalApp | string;
+  agent?: Partial<Profile> | null;
+  claudeBin?: string | null;
+  identifier?: string | null;
+  run?: string | null;
+  reviewPrompt?: string | null;
+}): SpawnResult {
   const profile = resolveProfile({ agent, claudeBin });
 
   // A Paperclip agent runs the stage in its own sandbox, whatever the terminal setting.
@@ -72,9 +101,9 @@ export function spawnAgentSession({
 // Back-compat export so older callsites keep working.
 export const spawnClaudeSession = spawnAgentSession;
 
-export function resolveProfile({ agent, claudeBin }) {
+export function resolveProfile({ agent, claudeBin }: { agent?: Partial<Profile> | null; claudeBin?: string | null }): Profile {
   // A Paperclip profile has no bin: it runs remotely (runPaperclip), keep it as it is.
-  if (agent?.backend === 'paperclip') return agent;
+  if (agent?.backend === 'paperclip') return agent as Profile;
   let profile = DEFAULT_AGENT;
   if (agent && agent.bin) profile = { ...DEFAULT_AGENT, ...agent };
   else if (claudeBin) profile = { ...DEFAULT_AGENT, bin: claudeBin };
@@ -85,7 +114,7 @@ export function resolveProfile({ agent, claudeBin }) {
   };
 }
 
-function parseSpawnOutput(stdout, terminalApp) {
+function parseSpawnOutput(stdout: string, terminalApp: string): SpawnResult {
   const line = (stdout || '').trim();
   if (!line) return { terminalApp };
   const [sessionId, windowId, tabIndex] = line.split('|');
@@ -101,7 +130,7 @@ function parseSpawnOutput(stdout, terminalApp) {
  * Bring an iTerm session/tab to the foreground using ids captured at spawn time.
  * Returns { ok, reason } so callers can show why a focus call failed.
  */
-export function focusSession({ sessionId, windowId, terminalApp }) {
+export function focusSession({ sessionId, terminalApp }: { sessionId?: string | null; windowId?: string | null; terminalApp?: string | null }): { ok: boolean; reason?: string } {
   if (process.platform !== 'darwin') return { ok: false, reason: 'non-darwin' };
   if (terminalApp === 'headless') return { ok: false, reason: 'headless has no TTY' };
   if (terminalApp && terminalApp !== 'iterm') return { ok: false, reason: `focus unsupported for ${terminalApp}` };
@@ -129,15 +158,15 @@ return "miss"
   return out === 'ok' ? { ok: true } : { ok: false, reason: 'session not found (tab closed?)' };
 }
 
-function runInline({ cwd, prompt, profile, identifier, run }) {
+function runInline({ cwd, prompt, profile, identifier, run }: Launch): void {
   const { bin, args, useStdin } = buildAgentInvocation(profile, prompt);
   const child = spawn(bin, args, {
     cwd,
     stdio: [useStdin ? 'pipe' : 'inherit', 'inherit', 'inherit'],
   });
   if (useStdin) {
-    child.stdin.write(prompt);
-    child.stdin.end();
+    child.stdin?.write(prompt);
+    child.stdin?.end();
   }
   child.on('exit', (code) => {
     fireOnExit(identifier, code, run);
@@ -145,7 +174,7 @@ function runInline({ cwd, prompt, profile, identifier, run }) {
   });
 }
 
-function runHeadless({ cwd, prompt, profile, identifier, run }) {
+function runHeadless({ cwd, prompt, profile, identifier, run }: Launch): SpawnResult {
   const logsDir = resolve(STATE_DIR, 'logs');
   mkdirSync(logsDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -185,7 +214,7 @@ function runHeadless({ cwd, prompt, profile, identifier, run }) {
  * brings documents and the branch back, then `on-exit` runs with its exit code, exactly like a
  * headless session. Needs an issue and a run token (stage sessions always have both).
  */
-function runPaperclip({ cwd, prompt, reviewPrompt = null, profile, identifier, run }) {
+function runPaperclip({ cwd, prompt, reviewPrompt = null, profile, identifier, run }: Launch & { reviewPrompt?: string | null }): SpawnResult {
   if (!identifier || !run) throw new Error(`agent profile "${profile.name}" (paperclip) runs issue stages only`);
   const logsDir = resolve(STATE_DIR, 'logs');
   mkdirSync(logsDir, { recursive: true });
@@ -210,7 +239,7 @@ function runPaperclip({ cwd, prompt, reviewPrompt = null, profile, identifier, r
  * A stage with nothing to run (e.g. a review Paperclip's loop already did): a detached
  * `on-exit` with rc 0, so the stage ends through the same path as a session.
  */
-export function spawnPassThrough({ cwd, identifier, run, note }) {
+export function spawnPassThrough({ cwd, identifier, run, note }: { cwd: string; identifier: string; run: string; note: string }): SpawnResult {
   const logsDir = resolve(STATE_DIR, 'logs');
   mkdirSync(logsDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -227,12 +256,8 @@ export function spawnPassThrough({ cwd, identifier, run, note }) {
 /**
  * Run a bash script fully detached from the current process. Positional args
  * reach the script as $1..$n, so nothing is ever interpolated into shell code.
- * @param {string} script
- * @param {string[]} args
- * @param {{ cwd?: string, env?: NodeJS.ProcessEnv }} [opts]
- * @returns {number | undefined}
  */
-export function spawnDetached(script, args, { cwd, env = process.env } = {}) {
+export function spawnDetached(script: string, args: string[], { cwd, env = process.env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): number | undefined {
   const child = spawn('bash', ['-c', script, 'bash', ...args], {
     cwd,
     env,
@@ -244,18 +269,18 @@ export function spawnDetached(script, args, { cwd, env = process.env } = {}) {
 }
 
 /** `${PKG_ROOT}` in agent args → this package dir (e.g. for `--settings`). */
-function expandTokens(arg) {
+function expandTokens(arg: unknown): string {
   return String(arg).replaceAll('${PKG_ROOT}', PKG_ROOT);
 }
 
-function fireOnExit(identifier, code, run = null) {
+function fireOnExit(identifier: string | null, code: number | null, run: string | null = null): void {
   if (!identifier) return;
   spawnSync('node', [AGENT_BIN, 'on-exit', identifier, '--rc', String(code ?? 0), ...(run ? ['--run', run] : [])], {
     stdio: 'inherit',
   });
 }
 
-function buildAgentInvocation(profile, prompt) {
+function buildAgentInvocation(profile: Profile, prompt: string): { bin: string; args: string[]; useStdin: boolean } {
   const bin = profile.bin;
   const args = [...(profile.args ?? [])];
   const mode = profile.promptMode ?? 'positional';
@@ -274,7 +299,7 @@ function buildAgentInvocation(profile, prompt) {
   throw new Error(`Unknown promptMode: ${mode} (agent ${profile.name})`);
 }
 
-function buildShellCommand({ cwd, prompt, profile, identifier, run }) {
+function buildShellCommand({ cwd, prompt, profile, identifier, run }: Launch): string {
   const cwdArg = shellEscape(cwd);
   const agentCmd = buildAgentShellCommand(profile, prompt);
 
@@ -287,7 +312,7 @@ function buildShellCommand({ cwd, prompt, profile, identifier, run }) {
   //   Agent returns cleanly  → explicit `__do_on_exit` call after the pipeline
   //   Tab closed / Ctrl-C    → trap fires `__do_on_exit`
   // Pass exit code into on-exit so we can refuse to auto-advance on crash.
-  const onExitCmd = (rcVar) =>
+  const onExitCmd = (rcVar: string) =>
     `node ${AGENT_BIN} on-exit ${identifier} --rc ${rcVar}${run ? ` --run ${shellEscape(run)}` : ''} >> ${shellEscape(logFile)} 2>&1`;
   const guard =
     `__on_exit_fired=false; ` +
@@ -297,7 +322,7 @@ function buildShellCommand({ cwd, prompt, profile, identifier, run }) {
   return `${guard}cd ${cwdArg} && ${agentCmd}; __do_on_exit $?; exit`;
 }
 
-function buildAgentShellCommand(profile, prompt) {
+function buildAgentShellCommand(profile: Profile, prompt: string): string {
   const bin = profile.bin;
   const flatArgs = (profile.args ?? []).map(shellEscape).join(' ');
   const promptArg = shellEscape(prompt);
@@ -312,11 +337,11 @@ function buildAgentShellCommand(profile, prompt) {
   throw new Error(`Unknown promptMode: ${mode} (agent ${profile.name})`);
 }
 
-function shellEscape(value) {
+function shellEscape(value: unknown): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
-function iTermScript(shellCmd) {
+function iTermScript(shellCmd: string): string {
   const esc = shellCmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   // Mirror the original (known-good) shape — write text against the window's
   // current session after create — and only append id capture at the very end.
@@ -339,7 +364,7 @@ end tell
 `;
 }
 
-function appleTerminalScript(shellCmd) {
+function appleTerminalScript(shellCmd: string): string {
   const esc = shellCmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   return `
 tell application "Terminal"

@@ -15,9 +15,30 @@ import { spawnAgentSession, spawnPassThrough } from './spawner.js';
 import { reviewPath, writeReview } from './reviews.js';
 import { paperclipAllowed, readIssueTask } from './paperclip.js';
 import { checksPassedLines } from './checks.js';
+import type { Config, LifecycleRecord, State } from './types.js';
+import type { Profile, SpawnResult } from './spawner.js';
+import type { PromptIssue, StageContext } from './prompt.js';
+
+type PromptBuilder = (issue: PromptIssue, ctx: StageContext) => string;
+
+/** The issue's record, read again after a step that wrote it. */
+function reload(identifier: string): LifecycleRecord {
+  const lc = getLifecycle(identifier);
+  if (!lc) throw new Error(`No lifecycle entry for ${identifier}.`);
+  return lc;
+}
+
+/** Whether the issue `id` is tracked and its PR merged. */
+function isMerged(id: string): boolean {
+  const st = getLifecycle(id)?.state;
+  return st !== undefined && MERGED_STATES.has(st);
+}
+
+/** What launchStage did: a session started (its SpawnResult), or why none did. */
+export type LaunchResult = SpawnResult | { skipped: string } | { deferred: string };
 
 /** The worktree's HEAD sha, or null. */
-function headOf(lc) {
+function headOf(lc: LifecycleRecord): string | null {
   const dir = [lc.worktreePath, lc.workdirAbs, lc.projectAbs].find((d) => d && existsSync(d));
   return dir ? spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() || null : null;
 }
@@ -47,7 +68,7 @@ import {
 } from './prompt.js';
 import { releaseCheckPath, releaseFixPath, stageConfig, checkTime, ensureReleaseDir } from './release.js';
 
-const PROMPT_BUILDERS = {
+const PROMPT_BUILDERS: Record<string, PromptBuilder> = {
   triaging: buildTriagePrompt,
   planning: buildPlanningPrompt,
   coding: buildCodingPrompt,
@@ -65,7 +86,7 @@ const PROMPT_BUILDERS = {
 };
 
 /** Stages that never take a concurrency slot when cfg.release.usesSlot is off. */
-export function offSlotStage(cfg, state) {
+export function offSlotStage(cfg: Pick<Config, 'release'>, state: State | string): boolean {
   return state === 'release-monitoring' && !cfg.release?.usesSlot;
 }
 
@@ -80,22 +101,22 @@ export const AGENT_STAGES = new Set(Object.keys(PROMPT_BUILDERS));
  * The prompt variant a stage runs as: "re-reviewing" for a review after a fix round
  * that has the previous round's findings (a narrow follow-up), else the state itself.
  */
-export function stageVariant(lc) {
+export function stageVariant(lc: Pick<LifecycleRecord, 'state' | 'finalRound' | 'fixRound' | 'lastReview'>): State | 're-reviewing' {
   if (lc.state === 'final-reviewing') return (lc.finalRound ?? 0) > 0 && lc.lastReview?.head && lc.lastReview.findings?.length ? 're-reviewing' : lc.state;
   return lc.state === 'reviewing' && (lc.fixRound ?? 0) > 0 && lc.lastReview?.head && lc.lastReview.findings?.length ? 're-reviewing' : lc.state;
 }
 
 /** stageAgents / stageModels for a stage; "re-reviewing" falls back to "reviewing". */
-export function agentForStage(cfg, state, identifier = null) {
-  const pick = (map) => map?.[state] ?? (state === 're-reviewing' ? map?.reviewing : undefined);
+export function agentForStage(cfg: Config, state: string, identifier: string | null = null): Profile {
+  const pick = (map: Partial<Record<string, string>> | undefined) => map?.[state] ?? (state === 're-reviewing' ? map?.reviewing : undefined);
   const name = pick(cfg.stageAgents);
-  let base = name ? { name, ...cfg.agents[name] } : cfg.agent;
+  let base: Profile = name ? { name, ...cfg.agents[name] } as Profile : cfg.agent;
   // A Paperclip profile only for the issues `paperclip.issues` lists (when set); others stay local.
   if (base.backend === 'paperclip' && !paperclipAllowed(cfg, identifier)) base = cfg.agent;
   if (base.backend === 'paperclip') return base;
   const model = pick(cfg.stageModels);
   if (!model || !/(^|\/)claude$/.test(base.bin ?? '')) return base;
-  const args = (base.args ?? []).filter((a, i, all) => a !== '--model' && all[i - 1] !== '--model');
+  const args = (base.args ?? []).filter((a: string, i: number, all: string[]) => a !== '--model' && all[i - 1] !== '--model');
   return { ...base, name: `${base.name}:${model}`, args: [...args, '--model', model] };
 }
 
@@ -109,7 +130,7 @@ export function agentForStage(cfg, state, identifier = null) {
  * "pr", in the workdir or a parent up to the repo top. Review skills
  * (`api-pr-review`) do not match.
  */
-export function findRepoPrSkill(dir) {
+export function findRepoPrSkill(dir: string | undefined): string | null {
   return findRepoSkills(dir, /(^|-)pr$/)[0] ?? null;
 }
 
@@ -117,13 +138,13 @@ export function findRepoPrSkill(dir) {
  * The repo's own review skills (names ending in "review": my's `wr-review`,
  * `api-pr-review`, `graphql-schema-review`…), nearest first.
  */
-export function findRepoReviewSkills(dir) {
+export function findRepoReviewSkills(dir: string | undefined): string[] {
   return findRepoSkills(dir, /(^|-)review$/);
 }
 
 /** Skills in `.claude/skills/` whose name matches `re`, from `dir` up to the repo top. */
-export function findRepoSkills(dir, re) {
-  const out = [];
+export function findRepoSkills(dir: string | undefined, re: RegExp): string[] {
+  const out: string[] = [];
   let cur = dir;
   while (cur && cur !== WORKSPACE_ROOT && cur !== dirname(cur)) {
     const skillsDir = resolve(cur, '.claude', 'skills');
@@ -148,7 +169,7 @@ export function findRepoSkills(dir, re) {
  * Which review skills a review runs (reviewSkills, required: checked after the session) and
  * which checklists the coding agent reads to check its own work; the repo's known misses.
  */
-function reviewSkillContext(lc, cfg) {
+function reviewSkillContext(lc: LifecycleRecord, cfg: Config): Pick<StageContext, 'reviewSkills' | 'checklistSkills' | 'missedLines' | 'missedReviewLines' | 'qaVerdict'> {
   const top = lc.worktreePath ?? lc.repoTop ?? null;
   const found = findRepoReviewSkills(lc.workdirAbs ?? lc.projectAbs);
   const plan = planReviewSkills(top, found, cfg.review);
@@ -163,7 +184,7 @@ function reviewSkillContext(lc, cfg) {
   };
 }
 
-export function sessionCwd(lc) {
+export function sessionCwd(lc: LifecycleRecord): string {
   if (lc.worktreePath && existsSync(lc.worktreePath)) return lc.worktreePath;
   const dir = [lc.workdirAbs, lc.projectAbs].find((d) => d && existsSync(d));
   if (!dir) return WORKSPACE_ROOT;
@@ -171,7 +192,7 @@ export function sessionCwd(lc) {
   return top.status === 0 && top.stdout.trim() ? top.stdout.trim() : WORKSPACE_ROOT;
 }
 
-export function launchStage(identifier, cfg) {
+export function launchStage(identifier: string, cfg: Config): LaunchResult {
   let lc = getLifecycle(identifier);
   if (!lc) throw new Error(`No lifecycle entry for ${identifier}.`);
   const build = PROMPT_BUILDERS[lc.state];
@@ -190,18 +211,19 @@ export function launchStage(identifier, cfg) {
       const parent = stackParent(lc);
       const wt = ensureIssueWorktree({ identifier, projectAbs: lc.projectAbs }, cfg.worktrees, { base: parent ? `origin/${parent.branch}` : null });
       // Stacked: remember the blocker head this branch starts from (re-stacking rebases from it).
-      const stackOn = parent ? lc.stackOn.map((s) => (s === parent ? { ...s, head: spawnSync('git', ['-C', wt.repoTop, 'rev-parse', `origin/${parent.branch}`], { encoding: 'utf8' }).stdout.trim() || null } : s)) : lc.stackOn;
+      const stackOn = parent ? (lc.stackOn ?? []).map((s) => (s === parent ? { ...s, head: spawnSync('git', ['-C', wt.repoTop, 'rev-parse', `origin/${parent.branch}`], { encoding: 'utf8' }).stdout.trim() || null } : s)) : lc.stackOn;
       lc = upsertLifecycle(identifier, { ...wt, worktreeError: null, ...(parent ? { stackOn } : {}) });
       logEvent(identifier, 'info', `worktree ready on ${lc.branch}: ${lc.workdirRel}${parent ? ` (stacked on ${parent.id}'s ${parent.branch})` : ''}`);
     } catch (err) {
       // Fall back to working in the project dir itself, like before worktrees existed.
-      console.error(`[worktree] ${identifier}: ${err.message} — falling back to ${lc.projectRel}`);
-      lc = upsertLifecycle(identifier, { worktreeError: err.message });
-      logEvent(identifier, 'error', `worktree failed (${err.message}) — working in ${lc.projectRel}`);
+      const msg = (err as Error).message;
+      console.error(`[worktree] ${identifier}: ${msg} — falling back to ${lc.projectRel}`);
+      lc = upsertLifecycle(identifier, { worktreeError: msg });
+      logEvent(identifier, 'error', `worktree failed (${msg}) — working in ${lc.projectRel}`);
     }
   }
 
-  const issue = {
+  const issue: PromptIssue = {
     identifier,
     title: lc.title,
     description: lc.description ?? '',
@@ -212,7 +234,7 @@ export function launchStage(identifier, cfg) {
     attachments: lc.attachments ?? [],
   };
   const qaResult = readQaResult(identifier);
-  const ctx = {
+  const ctx: StageContext = {
     projectRel: lc.projectRel,
     workdir: lc.workdirRel ?? null,
     branch: lc.branch ?? null,
@@ -256,7 +278,7 @@ export function launchStage(identifier, cfg) {
   if (lc.state === 'qa-briefing' && cfg.qa?.enabled) {
     const held = ciBeforeQa(identifier, lc, cfg);
     if (held) return held;
-    lc = getLifecycle(identifier);
+    lc = reload(identifier);
   }
 
   // The issue's qa:skip label: no QA at all (a re-run after fixes still tests).
@@ -269,10 +291,10 @@ export function launchStage(identifier, cfg) {
     return { skipped: `QA skipped: ${reason}` };
   }
   // Is E2E QA worth it: what the diff touches and what QA found on this repo before (lib/qa-value.js).
-  if (lc.state === 'qa-briefing' && !lc.qaRound && ctx.qaValue.lowValueSkip && ctx.qaValue.override !== 'required') {
+  if (lc.state === 'qa-briefing' && !lc.qaRound && ctx.qaValue?.lowValueSkip && ctx.qaValue.override !== 'required') {
     const dir = [lc.worktreePath, lc.workdirAbs, lc.projectAbs].find((d) => d && existsSync(d));
     const signals = dir ? diffSignals(dir, stackContext(lc).diffBase ?? defaultBase(dir), { uiPaths: cfg.qa?.uiPaths, repoTop: lc.repoTop }) : null;
-    if (cfg.qa?.skipTestsOnly !== false && testsOrDocsOnly(signals)) {
+    if (cfg.qa?.skipTestsOnly !== false && signals && testsOrDocsOnly(signals)) {
       const reason = `the PR changes only tests / docs (${signals.files.length} file(s)): nothing a running system would show`;
       upsertLifecycle(identifier, { state: 'pr-open', qa: { verdict: 'SKIPPED', reason }, awaitingSlot: false });
       logEvent(identifier, 'state', 'qa-briefing → pr-open', { from: 'qa-briefing', to: 'pr-open' });
@@ -289,7 +311,7 @@ export function launchStage(identifier, cfg) {
   if (lc.state === 'qa-briefing') {
     const skip = qaUnchanged(identifier, lc, cfg);
     if (skip) return skip;
-    lc = getLifecycle(identifier);
+    lc = reload(identifier);
   }
 
   const variant = stageVariant(lc);
@@ -312,12 +334,13 @@ export function launchStage(identifier, cfg) {
   if (passThrough) lc = upsertLifecycle(identifier, { reviewRequired: [] });
   // A coding-kind stage on Paperclip in loop mode carries the reviewer's instructions too.
   const reviewPrompt = loopMode && agent.backend === 'paperclip' && !['reviewing', 'final-reviewing'].includes(lc.state)
-    ? PROMPT_BUILDERS.reviewing(issue, { ...ctx, ...reviewSkillContext({ ...lc, state: 'reviewing' }, cfg), checksPassedLines: [] })
+    ? buildReviewPrompt(issue, { ...ctx, ...reviewSkillContext({ ...lc, state: 'reviewing' }, cfg), checksPassedLines: [] })
     : null;
 
   // The launch's token: only the exit of this session may advance the issue (see on-exit).
   const run = randomUUID().slice(0, 8);
-  lc = upsertLifecycle(identifier, { session: { run, stage: lc.state, startedAt: new Date().toISOString() } });
+  const session = { run, stage: lc.state, startedAt: new Date().toISOString() };
+  lc = upsertLifecycle(identifier, { session });
   markActive({ identifier, title: lc.title, projectRel: lc.projectRel, offSlot: offSlotStage(cfg, lc.state) });
   if (passThrough) {
     // The review file this stage would write: the Paperclip reviewer's verdict on that head.
@@ -332,7 +355,7 @@ export function launchStage(identifier, cfg) {
     });
     const info = spawnPassThrough({ cwd: sessionCwd(lc), identifier, run, note: `review done on Paperclip: its review loop approved ${reviewedHead.slice(0, 7)}` });
     updateActive(identifier, { ...info, stage: lc.state });
-    upsertLifecycle(identifier, { session: { ...lc.session, pid: info.pid, logPath: info.logPath } });
+    upsertLifecycle(identifier, { session: { ...session, ...lc.session, pid: info.pid, logPath: info.logPath } });
     logEvent(identifier, 'info', `review skipped: Paperclip's review loop already approved ${reviewedHead.slice(0, 7)}`, { stage: lc.state, logPath: info.logPath });
     return info;
   }
@@ -348,20 +371,20 @@ export function launchStage(identifier, cfg) {
   if (info) updateActive(identifier, { ...info, stage: lc.state });
   // The wrapper's pid (agent, then on-exit): the supervisor tells a stage whose process died
   // from one still running (lib/supervisor.js).
-  if (info?.pid) upsertLifecycle(identifier, { session: { ...lc.session, pid: info.pid, logPath: info.logPath ?? null } });
+  if (info?.pid) upsertLifecycle(identifier, { session: { ...session, ...lc.session, pid: info.pid, logPath: info.logPath ?? null } });
   logEvent(identifier, 'launch', `${variant === lc.state ? lc.state : `${lc.state} (${variant})`} session started (${agent.name}${info?.pid ? `, pid ${info.pid}` : ''})`, { stage: lc.state, variant: variant === lc.state ? undefined : variant, logPath: info?.logPath ?? null });
   return info;
 }
 
-function releaseContext(identifier, lc, cfg) {
+function releaseContext(identifier: string, lc: LifecycleRecord, cfg: Config): StageContext {
   ensureReleaseDir();
-  const rel = lc.release ?? {};
+  const rel: Partial<NonNullable<LifecycleRecord['release']>> = lc.release ?? {};
   const checkIndex = rel.checks?.length ?? 0;
   const at = cfg.release.checksAt;
   const nextAt = at[checkIndex + 1];
   return {
     release: rel,
-    stageCfg: stageConfig(cfg, rel.stage),
+    stageCfg: rel.stage ? stageConfig(cfg, rel.stage) : null,
     checkIndex,
     checksTotal: at.length,
     windowEnd: rel.deploy?.finishedAt ? (nextAt !== undefined ? checkTime(rel.deploy.finishedAt, nextAt) : 'now') : 'now',
@@ -378,7 +401,7 @@ function releaseContext(identifier, lc, cfg) {
  * happened instead: { deferred } (CI running: the issue waits, watch retries), the fixing
  * session it launched (CI red), or { skipped } (CI still red after the fix rounds).
  */
-export function ciBeforeQa(identifier, lc, cfg, { gate = ciGate } = {}) {
+export function ciBeforeQa(identifier: string, lc: LifecycleRecord, cfg: Config, { gate = ciGate }: { gate?: typeof ciGate } = {}): LaunchResult | null {
   const g = gate(lc, cfg.qa ?? {});
   if (g.kind === 'go') {
     if (lc.ciWait || lc.ciFixRound) upsertLifecycle(identifier, { ciWait: null, ...(g.reason?.startsWith('CI green') ? { ciFixRound: null } : {}) });
@@ -387,7 +410,7 @@ export function ciBeforeQa(identifier, lc, cfg, { gate = ciGate } = {}) {
   }
   if (g.kind === 'wait') {
     const first = lc.ciWait?.head !== g.head;
-    upsertLifecycle(identifier, { ciWait: { head: g.head, since: new Date(g.since).toISOString() } });
+    upsertLifecycle(identifier, { ciWait: { head: g.head ?? '', since: new Date(g.since ?? Date.now()).toISOString() } });
     if (first) logEvent(identifier, 'info', `QA waits for the PR's CI: ${g.reason}`);
     return { deferred: `QA waits for the PR's CI: ${g.reason}` };
   }
@@ -411,7 +434,7 @@ export function ciBeforeQa(identifier, lc, cfg, { gate = ciGate } = {}) {
 }
 
 /** QA verdicts that tested the change: a re-run on the same head would say the same. */
-export const TESTED_VERDICTS = new Set(['PASS', 'FAIL', 'PARTIAL']);
+export const TESTED_VERDICTS = new Set<string>(['PASS', 'FAIL', 'PARTIAL']);
 
 /**
  * Before a QA briefing: when the last real QA verdict (lc.qaTested) was on the PR's current
@@ -419,7 +442,7 @@ export const TESTED_VERDICTS = new Set(['PASS', 'FAIL', 'PARTIAL']);
  * or qa.skipUnchanged is off. Otherwise remember the head this QA tests (lc.qaHead).
  * Returns { skipped: reason } when skipped, else null.
  */
-export function qaUnchanged(identifier, lc, cfg) {
+export function qaUnchanged(identifier: string, lc: LifecycleRecord, cfg: Config): { skipped: string } | null {
   const head = prHeadOid(lc.prUrl);
   const last = lc.qaTested;
   if (head && last?.head === head && TESTED_VERDICTS.has(last.verdict) && !lc.qaForce && cfg.qa?.skipUnchanged !== false) {
@@ -438,14 +461,14 @@ export function qaUnchanged(identifier, lc, cfg) {
  * Prompt context of a stacked issue: the same-repo blocker branch it sits on (stackParent,
  * and whether that blocker merged meanwhile) and the other-repo PRs it is written against.
  */
-export function stackContext(lc) {
+export function stackContext(lc: LifecycleRecord): Pick<StageContext, 'stackParent' | 'stackOthers' | 'diffBase'> {
   const parent = stackParent(lc);
-  const parentState = parent ? getLifecycle(parent.id)?.state : null;
-  const others = (lc.stackOn ?? []).filter((s) => !s.sameRepo && !MERGED_STATES.has(getLifecycle(s.id)?.state));
+  const parentMerged = parent ? isMerged(parent.id) : false;
+  const others = (lc.stackOn ?? []).filter((s) => !s.sameRepo && !isMerged(s.id));
   if (!parent && !others.length) return {};
   return {
-    stackParent: parent ? { ...parent, merged: MERGED_STATES.has(parentState) } : null,
+    stackParent: parent ? { ...parent, merged: parentMerged } : null,
     stackOthers: others,
-    diffBase: parent && !MERGED_STATES.has(parentState) ? `origin/${parent.branch}` : null,
+    diffBase: parent && !parentMerged ? `origin/${parent.branch}` : null,
   };
 }

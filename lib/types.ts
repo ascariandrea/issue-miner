@@ -119,6 +119,10 @@ export interface ReleaseRecord {
   workflowsChecked?: string;
   manualCheck?: boolean;
   noDeploy?: boolean;
+  /** The draft revert / fix PR for a regression (release-fixing). */
+  fixPr?: { url: string; kind: string | null; summary: string | null; at: IsoTime } | null;
+  /** Why the release failed when it was not a check (e.g. the deploy). */
+  failure?: Partial<ReleaseCheck>;
 }
 
 /** A release tracking start that failed (GitHub did not answer): watch tries again. */
@@ -133,7 +137,7 @@ export interface StackParent {
   id: string;
   branch: string;
   base: string;
-  head?: string;
+  head?: string | null;
   prUrl?: string;
   repoTop?: string;
   sameRepo: boolean;
@@ -183,18 +187,20 @@ export interface LifecycleRecord {
   attention?: string | null;
   onHold?: string;
   supervisor?: { at: IsoTime; relaunches: number; stage: State };
-  resumedFrom?: { branch: string; linearState: string; stage: State };
-  triage?: { verdict: string; summary: string; evidence?: unknown };
+  resumedFrom?: { branch: string; linearState: string | null; stage: State | string };
+  triage?: { verdict: string; summary: string; evidence?: unknown } | null;
 
   // Review and fixes
-  lastReview?: { round: number; head: string; findings: unknown[] } | null;
+  /** What the next review verifies (round: the fix round, or 'final' for the final review's). */
+  lastReview?: { round: number | 'final'; head: string; findings: unknown[] } | null;
   reviewSummary?: string | null;
   reviewOpen?: boolean;
   reviewNeedsHuman?: string[] | null;
   reviewRequired?: string[];
   reviewRetry?: string[] | null;
   lastReviewSeenAt?: IsoTime;
-  finalReview?: { at: IsoTime; round: number; head: string; summary: string; issues: unknown[]; nits: unknown[]; fixable: boolean; needsHuman: boolean };
+  /** The final review's outcome; fixable / nits / needsHuman are counts. */
+  finalReview?: { at: IsoTime; round: number; head: string | null; summary: string | null; issues: unknown[]; nits: number; fixable: number; needsHuman: number };
   finalRound?: number;
   lastChecks?: { at: IsoTime; head: string; ok: boolean; results: unknown[] };
   ciWait?: { head: string; since: IsoTime } | null;
@@ -206,14 +212,14 @@ export interface LifecycleRecord {
   openPrTries?: number | null;
   readyWhy?: string | null;
   statusCommentId?: string | null;
-  rebase?: { at: IsoTime; base: string; branch: string; files: string[]; fromHead: string; toHead?: string; how?: string; failed?: boolean };
+  rebase?: RebaseRecord;
   mergeOk?: { at: IsoTime; oid: string };
 
   // QA
   qa?: QaResult;
   qaEnv?: QaEnv;
   qaRound?: number;
-  qaHead?: string;
+  qaHead?: string | null;
   qaTested?: { at: IsoTime; head: string; verdict: string };
   qaLast?: { mode: string; args: string[]; brief: string };
   qaPending?: { args: string[]; brief: string } | null;
@@ -232,6 +238,27 @@ export interface LifecycleRecord {
 
 /** state/lifecycle.json: issue identifier → record. */
 export type Lifecycle = Record<string, LifecycleRecord>;
+
+/**
+ * The PR's last rebase on its base branch (lib/cli/pr-flow.js): how it went, and for a stacked
+ * PR the blocker it sits on (stackOf / stackHead) and the base to retarget to once it merged.
+ */
+export interface RebaseRecord {
+  at?: IsoTime;
+  base?: string;
+  branch?: string;
+  files?: string[];
+  fromHead?: string;
+  toHead?: string;
+  how?: 'auto' | 'session' | string;
+  /** Why it was not rebased; null once a retry worked. */
+  failed?: string | null;
+  skipped?: string;
+  upstream?: string | null;
+  stackOf?: string | null;
+  stackHead?: string | null;
+  retarget?: string | null;
+}
 
 /** A fresh record's defaults; upsertLifecycle merges a patch into it. */
 export type LifecyclePatch = Partial<LifecycleRecord>;

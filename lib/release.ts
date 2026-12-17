@@ -24,7 +24,7 @@ export interface DeployState {
 export interface ReleaseTag { tag: string; url: string; publishedAt: string; sha: string }
 
 /** state/release/<ID>.check.json, written by a monitoring session. */
-export interface ReleaseCheckFile { verdict?: string; summary?: string; [more: string]: unknown }
+export interface ReleaseCheckFile { verdict?: string; summary?: string; findings?: unknown; suspectedCause?: string | null; [more: string]: unknown }
 
 type GhJson<T> = { data: T; error?: undefined } | { error: string; data?: undefined };
 /** A workflow run as `gh run list --json` gives it. */

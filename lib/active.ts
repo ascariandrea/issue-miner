@@ -16,7 +16,7 @@ export interface ActiveEntry {
   sessionId?: string | null;
   windowId?: string | number | null;
   tabIndex?: number | null;
-  offSlot?: true;
+  offSlot?: boolean;
   spawnedAt?: string;
   pid?: number;
   logPath?: string | null;
