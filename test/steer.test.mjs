@@ -42,6 +42,20 @@ test('steer --then <agent stage>: moves there, clears what waited on you, waits 
   assert.equal(sb.notes()[0].text, 'The finding is right: fix it');
 });
 
+test('steer --then fixing: a fresh fix-round budget, so the first finding is not already over the cap', () => {
+  const sb = sandbox({ 'ENG-1': { state: 'pr-open', title: 'x', prUrl: 'https://example.test/pr/1', fixRound: 2 } });
+  const r = sb.run('steer', 'ENG-1', '--then', 'fixing', 'Add a --tours-file option');
+  assert.equal(r.status, 0, r.stderr);
+  const lc = sb.lc()['ENG-1'];
+  assert.equal(lc.state, 'fixing'); assert.equal(lc.fixRound, 0);
+});
+
+test('steer --then <stage outside the self-review loop>: the fix-round count is left alone', () => {
+  const sb = sandbox({ 'ENG-1': { state: 'pr-open', title: 'x', fixRound: 2 } });
+  assert.equal(sb.run('steer', 'ENG-1', '--then', 'pr-fixing', 'fix it').status, 0);
+  assert.equal(sb.lc()['ENG-1'].fixRound, 2);
+});
+
 test('steer refuses bad input before saving anything', () => {
   const sb = sandbox({ 'ENG-1': { state: 'pr-open', title: 'x' } });
   assert.match(sb.run('steer', 'ENG-1', 'x', '--then', 'nowhere').stderr + sb.run('steer', 'ENG-1', 'x', '--then', 'nowhere').stdout, /Invalid --then "nowhere"/);
