@@ -28,7 +28,7 @@ export interface GhPr {
   updatedAt?: string;
 }
 export interface GhComment { author?: { login: string } | null; body: string; createdAt: string }
-export interface GhReview { author?: { login: string } | null; body: string; state: string; submittedAt?: string | null }
+export interface GhReview { author?: { login: string } | null; body: string; state: string; submittedAt?: string | null; commit?: { oid: string } | null }
 /** A check run ({ name, status, conclusion }) or a commit status ({ context, state }). */
 export interface GhCheck { name?: string; status?: string; conclusion?: string | null; context?: string; state?: string }
 
