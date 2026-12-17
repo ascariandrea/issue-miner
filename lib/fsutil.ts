@@ -11,25 +11,25 @@ import { writeFileSync, renameSync, mkdirSync, rmdirSync, statSync } from 'node:
  * so two updates to different issues do not overwrite each other.
  */
 
-export function writeAtomic(path, content) {
+export function writeAtomic(path: string, content: string | Uint8Array): void {
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, content);
   renameSync(tmp, path);
 }
 
-export function writeJsonAtomic(path, data) {
+export function writeJsonAtomic(path: string, data: unknown): void {
   writeAtomic(path, JSON.stringify(data, null, 2));
 }
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
-function sleepSync(ms) {
+function sleepSync(ms: number): void {
   Atomics.wait(sleeper, 0, 0, ms);
 }
 
 const LOCK_WAIT_MS = 5000;
 const LOCK_STALE_MS = 15000;
 
-export function withLock(path, fn) {
+export function withLock<T>(path: string, fn: () => T): T {
   const lock = `${path}.lock`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   let acquired = false;
@@ -38,7 +38,7 @@ export function withLock(path, fn) {
       mkdirSync(lock);
       acquired = true;
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
       // A holder that died mid-update must not block everyone forever.
       try {
         if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock);

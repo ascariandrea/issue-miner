@@ -1,8 +1,59 @@
 import { normalizeChecks } from './merge.js';
 import { spawnSync } from 'node:child_process';
+import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { WORKSPACE_ROOT } from './config.js';
 import { getLifecycle } from './lifecycle.js';
+
+/** A PR as `gh pr view --json <fields>` returns it (the fields issue-miner asks for). */
+export interface GhPr {
+  url: string;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  isDraft?: boolean;
+  number?: number;
+  headRefName?: string;
+  headRefOid?: string;
+  baseRefName?: string;
+  mergeable?: string | null;
+  mergeStateStatus?: string | null;
+  title?: string;
+  body?: string;
+  reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
+  labels?: { name: string }[];
+  comments?: GhComment[];
+  reviews?: GhReview[];
+  commits?: { oid: string; committedDate: string }[];
+  statusCheckRollup?: GhCheck[];
+  author?: { login: string } | null;
+  updatedAt?: string;
+}
+export interface GhComment { author?: { login: string } | null; body: string; createdAt: string }
+export interface GhReview { author?: { login: string } | null; body: string; state: string; submittedAt?: string | null }
+/** A check run ({ name, status, conclusion }) or a commit status ({ context, state }). */
+export interface GhCheck { name?: string; status?: string; conclusion?: string | null; context?: string; state?: string }
+
+/** What findPrForIssue tells about an issue's PR. */
+export interface IssuePr {
+  url: string;
+  state: GhPr['state'];
+  isMerged: boolean;
+  isClosed: boolean;
+  branch: string | undefined;
+  base: string | null;
+  reviewDecision: GhPr['reviewDecision'];
+  latestReview: GhReview | null;
+  reviews: GhReview[];
+  headRefOid: string | null;
+  isDraft: boolean;
+  mergeable: string | null;
+  mergeStateStatus: string | null;
+  checks: ReturnType<typeof normalizeChecks>;
+  labels: string[];
+  comments: GhComment[];
+  headCommittedAt: string | null;
+}
+
+type GhResult = SpawnSyncReturns<string>;
 
 /**
  * Run gh. An env GITHUB_TOKEN/GH_TOKEN overrides gh's keyring login; when a
@@ -14,28 +65,28 @@ import { getLifecycle } from './lifecycle.js';
  * Mark a draft PR ready for review (`gh pr ready`). An already-ready PR counts as done.
  * Returns { ok, out }.
  */
-export function markPrReady(prUrl) {
+export function markPrReady(prUrl: string): { ok: boolean; out: string } {
   const res = gh(['pr', 'ready', prUrl]);
   const out = `${res.stdout ?? ''}${res.stderr ?? ''}`.trim();
   return { ok: res.status === 0 || /already .*ready/i.test(out), out: out.split('\n').pop() ?? '' };
 }
 
 /** The PR's current head commit, or null when GitHub can't tell. */
-export function prHeadOid(prUrl) {
+export function prHeadOid(prUrl: string | null | undefined): string | null {
   if (!prUrl) return null;
   const res = gh(['pr', 'view', prUrl, '--json', 'headRefOid']);
   if (res.status !== 0) return null;
-  try { return JSON.parse(res.stdout).headRefOid ?? null; } catch { return null; }
+  try { return (JSON.parse(res.stdout) as { headRefOid?: string }).headRefOid ?? null; } catch { return null; }
 }
 
-export function gh(args, opts = {}) {
-  const res = spawnSync('gh', args, { encoding: 'utf8', ...opts });
+export function gh(args: string[], opts: Omit<SpawnSyncOptions, 'encoding'> = {}): GhResult {
+  const res = spawnSync('gh', args, { ...opts, encoding: 'utf8' });
   const envToken = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
   if (res.status === 0 || !envToken) return res;
   const env = { ...process.env };
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;
-  return spawnSync('gh', args, { encoding: 'utf8', ...opts, env });
+  return spawnSync('gh', args, { ...opts, env, encoding: 'utf8' });
 }
 
 /**
@@ -45,9 +96,11 @@ export function gh(args, opts = {}) {
  *
  * Returns rows: { repo, url, number, title, author, labels, headRefOid, updatedAt, isDraft }.
  */
-export function listOpenPrsForReview({ repos = [], ignoreAuthors = [], requireLabel = null } = {}) {
+export interface ReviewablePr { repo: string; url: string; number: number | undefined; title: string | undefined; author: string; labels: string[]; headRefOid: string | undefined; headRefName: string | undefined; updatedAt: string | undefined; isDraft: boolean | undefined }
+
+export function listOpenPrsForReview({ repos = [], ignoreAuthors = [], requireLabel = null }: { repos?: string[]; ignoreAuthors?: string[]; requireLabel?: string | null } = {}): ReviewablePr[] {
   const ignore = new Set(ignoreAuthors);
-  const all = [];
+  const all: ReviewablePr[] = [];
   for (const repo of repos) {
     const res = gh(
       [
@@ -57,8 +110,8 @@ export function listOpenPrsForReview({ repos = [], ignoreAuthors = [], requireLa
       ],
     );
     if (res.status !== 0) continue;
-    let rows;
-    try { rows = JSON.parse(res.stdout); } catch { continue; }
+    let rows: GhPr[];
+    try { rows = JSON.parse(res.stdout) as GhPr[]; } catch { continue; }
     for (const r of rows) {
       if (r.isDraft) continue;
       const author = r.author?.login ?? '';
@@ -82,13 +135,13 @@ export function listOpenPrsForReview({ repos = [], ignoreAuthors = [], requireLa
   return all;
 }
 
-function ghJson(args, cwd) {
+function ghJson<T>(args: string[], cwd?: string): T | null {
   const res = gh(args, { cwd });
   if (res.status !== 0) return null;
-  try { return JSON.parse(res.stdout); } catch { return null; }
+  try { return JSON.parse(res.stdout) as T; } catch { return null; }
 }
 
-function sleepMs(ms) {
+function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
@@ -107,11 +160,19 @@ const PR_FRAGMENT = `fragment P on PullRequest {
     __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }
 }`;
 
-const prCache = new Map(); // url → gh-pr-view-shaped object
+const prCache = new Map<string, GhPr>(); // url → gh-pr-view-shaped object
 const PR_REF = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/;
 
 /** A GraphQL PullRequest → what `gh pr view --json <fields>` returns for it. */
-export function ghShapeFromGraphql(n) {
+/** A PullRequest node of the batch query (PR_FRAGMENT). */
+interface GraphqlPr extends Omit<GhPr, 'labels' | 'comments' | 'reviews' | 'commits' | 'statusCheckRollup'> {
+  labels?: { nodes: { name: string }[] };
+  comments?: { nodes: GhComment[] };
+  reviews?: { nodes: GhReview[] };
+  commits?: { nodes: { commit: { oid: string; committedDate: string; statusCheckRollup?: { contexts?: { nodes: (GhCheck & { __typename?: string })[] } } | null } }[] };
+}
+
+export function ghShapeFromGraphql(n: GraphqlPr): GhPr {
   const last = n.commits?.nodes?.[n.commits.nodes.length - 1]?.commit ?? null;
   return {
     url: n.url,
@@ -134,8 +195,8 @@ export function ghShapeFromGraphql(n) {
 }
 
 /** The GraphQL query for these PR urls (aliases p0…), or null when none parses. */
-export function prBatchQuery(urls) {
-  const parts = [];
+export function prBatchQuery(urls: (string | null | undefined)[]): string | null {
+  const parts: string[] = [];
   urls.forEach((u, i) => {
     const m = PR_REF.exec(u ?? '');
     if (m) parts.push(`p${i}: repository(owner: ${JSON.stringify(m[1])}, name: ${JSON.stringify(m[2])}) { pullRequest(number: ${m[3]}) { ...P } }`);
@@ -144,14 +205,16 @@ export function prBatchQuery(urls) {
 }
 
 /** Fetch these PRs in one query into the cache; returns how many were cached. */
-export function primePrCache(urls, { run = gh } = {}) {
+export function primePrCache(urls: (string | null | undefined)[], { run = gh }: { run?: (args: string[]) => { stdout?: string | null } } = {}): number {
   prCache.clear();
-  const list = [...new Set(urls.filter(Boolean))];
+  const list = [...new Set(urls.filter((u): u is string => Boolean(u)))];
   const query = prBatchQuery(list);
   if (!query) return 0;
   const res = run(['api', 'graphql', '-f', `query=${query}`]);
-  let data = null;
-  try { data = JSON.parse(res.stdout ?? '').data; } catch { data = null; }
+  type Batch = Record<string, { pullRequest?: GraphqlPr | null } | null>;
+  const data = ((): Batch | null => {
+    try { return (JSON.parse(res.stdout ?? '') as { data?: Batch | null }).data ?? null; } catch { return null; }
+  })();
   if (!data) return 0; // whole query failed: every lookup falls back to gh pr view
   list.forEach((u, i) => {
     const pr = data[`p${i}`]?.pullRequest;
@@ -160,19 +223,19 @@ export function primePrCache(urls, { run = gh } = {}) {
   return prCache.size;
 }
 
-export function clearPrCache() {
+export function clearPrCache(): void {
   prCache.clear();
 }
 
 /** `gh pr view <url> --json …` from the tick's cache, else from gh. */
-function viewPr(url, fields, cwd) {
-  return prCache.get(url) ?? ghJson(['pr', 'view', url, '--json', fields], cwd);
+function viewPr(url: string, fields: string, cwd: string): GhPr | null {
+  return prCache.get(url) ?? ghJson<GhPr>(['pr', 'view', url, '--json', fields], cwd);
 }
 
 const PR_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 
 /** PR URLs mentioned in a text (e.g. an agent session's final message), last first. */
-export function prUrlsIn(text) {
+export function prUrlsIn(text: unknown): string[] {
   return [...new Set(String(text ?? '').match(PR_URL_RE) ?? [])].reverse();
 }
 
@@ -199,44 +262,44 @@ export function prUrlsIn(text) {
  * or head branch, or a closing keyword in its body ("Fixes ENG-1"). A bare mention in the body
  * ("web still uses the old flow until ENG-1") is another issue's PR talking about this one.
  */
-export function prBelongsTo(pr, identifier) {
+export function prBelongsTo(pr: Pick<GhPr, 'title' | 'headRefName' | 'body'>, identifier: string): boolean {
   const id = identifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const word = new RegExp(`(^|[^A-Za-z0-9])${id}(?![0-9])`, 'i');
   if (word.test(pr.title || '') || word.test(pr.headRefName || '')) return true;
   return new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?|implements?)\\b:?\\s+(\\[)?${id}(?![0-9])`, 'i').test(pr.body || '');
 }
 
-export function findPrForIssue(identifier, { hintUrls = [], searchRetries = 0, retryDelayMs = 10_000, fresh = false } = {}) {
+export function findPrForIssue(identifier: string, { hintUrls = [], searchRetries = 0, retryDelayMs = 10_000, fresh = false }: { hintUrls?: string[]; searchRetries?: number; retryDelayMs?: number; fresh?: boolean } = {}): IssuePr | null {
   const lc = getLifecycle(identifier);
   const cwd = [lc?.workdirAbs, lc?.projectAbs].find((d) => d && existsSync(d)) ?? WORKSPACE_ROOT;
   const fields = 'url,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,labels,commits,comments,title,body,reviewDecision,reviews';
   const branch = lc?.pushBranch ?? lc?.branch ?? null;
-  const mentions = (p) => prBelongsTo(p, identifier);
+  const mentions = (p: GhPr) => prBelongsTo(p, identifier);
   // Prefer a live PR: merged, then open, then closed (a closed one may have been replaced).
-  const RANK = { MERGED: 0, OPEN: 1, CLOSED: 2 };
-  const best = (prs) => [...(prs ?? [])].sort((a, b) => (RANK[a.state] ?? 3) - (RANK[b.state] ?? 3))[0] ?? null;
-  let match = null;
-  let closedKnown = null;
+  const RANK: Record<string, number> = { MERGED: 0, OPEN: 1, CLOSED: 2 };
+  const best = (prs: GhPr[] | null | undefined): GhPr | null => [...(prs ?? [])].sort((a, b) => (RANK[a.state] ?? 3) - (RANK[b.state] ?? 3))[0] ?? null;
+  let match: GhPr | null = null;
+  let closedKnown: GhPr | null = null;
   if (lc?.prUrl) {
     // Known PR (opened by us, or adopted when resuming work): it may not mention the id.
-    match = fresh ? ghJson(['pr', 'view', lc.prUrl, '--json', fields], cwd) : viewPr(lc.prUrl, fields, cwd);
+    match = fresh ? ghJson<GhPr>(['pr', 'view', lc.prUrl, '--json', fields], cwd) : viewPr(lc.prUrl, fields, cwd);
     // Closed without merging: look for a replacement before reporting it closed.
     if (match?.state === 'CLOSED') { closedKnown = match; match = null; }
   }
-  const notKnown = (p) => p.url !== closedKnown?.url;
+  const notKnown = (p: GhPr) => p.url !== closedKnown?.url;
   for (const url of match ? [] : hintUrls) {
-    const pr = ghJson(['pr', 'view', url, '--json', fields], cwd);
+    const pr = ghJson<GhPr>(['pr', 'view', url, '--json', fields], cwd);
     if (pr && notKnown(pr) && ((branch && pr.headRefName === branch) || mentions(pr))) { match = pr; break; }
   }
   if (!match && branch) {
     // Not search-indexed: sees a PR the moment it exists.
-    const prs = ghJson(['pr', 'list', '--head', branch, '--state', 'all', '--json', fields, '--limit', '5'], cwd);
+    const prs = ghJson<GhPr[]>(['pr', 'list', '--head', branch, '--state', 'all', '--json', fields, '--limit', '5'], cwd);
     match = best(prs?.filter((p) => p.headRefName === branch && notKnown(p)));
   }
   let attempt = 0;
   while (!match && attempt <= searchRetries) {
     if (attempt > 0) sleepMs(retryDelayMs);
-    const prs = ghJson(['pr', 'list', '--state', 'all', '--search', identifier, '--json', fields, '--limit', '5'], cwd);
+    const prs = ghJson<GhPr[]>(['pr', 'list', '--state', 'all', '--search', identifier, '--json', fields, '--limit', '5'], cwd);
     match = best(prs?.filter((p) => mentions(p) && notKnown(p)));
     attempt += 1;
   }
@@ -246,7 +309,7 @@ export function findPrForIssue(identifier, { hintUrls = [], searchRetries = 0, r
 
   const reviews = (match.reviews || [])
     .filter((r) => r.submittedAt) // skip PENDING reviews
-    .sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+    .sort((a, b) => new Date(b.submittedAt ?? 0).getTime() - new Date(a.submittedAt ?? 0).getTime());
   const latestReview = reviews[0] ?? null;
 
   return {
@@ -266,6 +329,6 @@ export function findPrForIssue(identifier, { hintUrls = [], searchRetries = 0, r
     checks: normalizeChecks(match.statusCheckRollup),
     labels: (match.labels ?? []).map((l) => l.name),
     comments: match.comments ?? [],
-    headCommittedAt: match.commits?.length ? match.commits[match.commits.length - 1].committedDate : null,
+    headCommittedAt: match.commits?.at(-1)?.committedDate ?? null,
   };
 }

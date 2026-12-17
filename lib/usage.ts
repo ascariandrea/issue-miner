@@ -6,20 +6,45 @@ import { writeJsonAtomic } from './fsutil.js';
 
 const OVERRIDE_PATH = () => resolve(STATE_DIR, 'usage-override.json');
 
+/** One rate-limit window: % used, when it resets (epoch seconds), Claude's status for it. */
+export interface UsageWindow {
+  pct: number;
+  resetsAt: number | null;
+  status: string | null;
+}
+
+/** The plan's usage as last observed (readUsage). `at`: when, in ms. */
+export interface Usage {
+  fiveHour: UsageWindow | null;
+  sevenDay: UsageWindow | null;
+  at: number;
+  source: 'sessions' | 'claude-statusbar';
+}
+
+export interface UsageOverride { until: number; setAt: string }
+export type UsageTone = 'green' | 'yellow' | 'red';
+
+/** A rate_limit_event window as `claude -p --output-format stream-json` logs it. */
+interface EventWindow { utilization?: number; resetsAt?: number; status?: string }
+interface RateLimitInfo { unifiedWindows?: { five_hour?: EventWindow; seven_day?: EventWindow } }
+/** A claude-statusbar cache window. */
+interface StatusbarWindow { used_percentage?: number; resets_at?: number }
+interface StatusbarCache { ts: number; rate_limits?: { five_hour?: StatusbarWindow; seven_day?: StatusbarWindow } }
+
 /** The usage-gate override (TUI: u): { until (ms), setAt } while it lasts, else null. */
-export function readUsageOverride(now = Date.now()) {
+export function readUsageOverride(now = Date.now()): UsageOverride | null {
   try {
-    const o = JSON.parse(readFileSync(OVERRIDE_PATH(), 'utf8'));
-    return Number.isFinite(o?.until) && o.until > now ? o : null;
+    const o = JSON.parse(readFileSync(OVERRIDE_PATH(), 'utf8')) as Partial<UsageOverride> | null;
+    return typeof o?.until === 'number' && Number.isFinite(o.until) && o.until > now ? (o as UsageOverride) : null;
   } catch { return null; }
 }
 
 /** Ignore the usage thresholds until `until` (ms): every watcher and the TUI read it. */
-export function setUsageOverride(until, now = Date.now()) {
+export function setUsageOverride(until: number, now = Date.now()): void {
   writeJsonAtomic(OVERRIDE_PATH(), { until, setAt: new Date(now).toISOString() });
 }
 
-export function clearUsageOverride() {
+export function clearUsageOverride(): boolean {
   try { unlinkSync(OVERRIDE_PATH()); return true; } catch { return false; }
 }
 
@@ -45,9 +70,10 @@ const RECENT_LOGS = 8; // newest session logs to look at
 const MARKER = '"type":"rate_limit_event"';
 
 // Per-log scan state, so a long-lived watch / TUI only reads what was appended since.
-const scanned = new Map(); // path → { offset, latest: { info, at } | null }
+type Hit = { info: RateLimitInfo & { unifiedWindows: NonNullable<RateLimitInfo['unifiedWindows']> }; at: number };
+const scanned = new Map<string, { offset: number; latest: Hit | null }>();
 
-function readFrom(path, offset, size) {
+function readFrom(path: string, offset: number, size: number): { text: string; offset: number } {
   const fd = openSync(path, 'r');
   try {
     const buf = Buffer.alloc(size - offset);
@@ -60,8 +86,8 @@ function readFrom(path, offset, size) {
 }
 
 /** The newest rate_limit_event of one session log, scanning only new bytes. */
-function latestInLog(path) {
-  let st;
+function latestInLog(path: string): Hit | null {
+  let st: import('node:fs').Stats;
   try { st = statSync(path); } catch { return null; }
   const prev = scanned.get(path) ?? { offset: 0, latest: null };
   if (st.size <= prev.offset) return prev.latest;
@@ -71,27 +97,27 @@ function latestInLog(path) {
   for (let i = text.lastIndexOf(MARKER); i !== -1; i = i > 0 ? text.lastIndexOf(MARKER, i - 1) : -1) {
     const line = text.slice(text.lastIndexOf('\n', i) + 1, text.indexOf('\n', i));
     try {
-      const info = JSON.parse(line).rate_limit_info;
-      if (info?.unifiedWindows) { latest = { info, at: st.mtimeMs }; break; }
+      const info = (JSON.parse(line) as { rate_limit_info?: RateLimitInfo }).rate_limit_info;
+      if (info?.unifiedWindows) { latest = { info: info as Hit['info'], at: st.mtimeMs }; break; }
     } catch { /* partial or foreign line */ }
   }
   scanned.set(path, { offset, latest });
   return latest;
 }
 
-const fromEvent = (w) => (w ? { pct: Math.round((w.utilization ?? 0) * 100), resetsAt: w.resetsAt ?? null, status: w.status ?? null } : null);
+const fromEvent = (w: EventWindow | undefined): UsageWindow | null => (w ? { pct: Math.round((w.utilization ?? 0) * 100), resetsAt: w.resetsAt ?? null, status: w.status ?? null } : null);
 
-function fromSessionLogs() {
-  let files;
+function fromSessionLogs(): Usage | null {
+  let files: { p: string; m: number }[];
   try {
     files = readdirSync(LOG_DIR())
       .filter((f) => f.endsWith('.log'))
       .map((f) => { const p = join(LOG_DIR(), f); try { return { p, m: statSync(p).mtimeMs }; } catch { return null; } })
-      .filter(Boolean)
+      .filter((x): x is { p: string; m: number } => x !== null)
       .sort((a, b) => b.m - a.m)
       .slice(0, RECENT_LOGS);
   } catch { return null; }
-  let best = null;
+  let best: Hit | null = null;
   for (const { p } of files) {
     const hit = latestInLog(p);
     if (hit && (!best || hit.at > best.at)) best = hit;
@@ -101,43 +127,43 @@ function fromSessionLogs() {
   return { fiveHour: fromEvent(w.five_hour), sevenDay: fromEvent(w.seven_day), at: best.at, source: 'sessions' };
 }
 
-const fromStatusbar = (w) => (w ? { pct: Math.round(w.used_percentage ?? 0), resetsAt: w.resets_at ?? null, status: null } : null);
+const fromStatusbar = (w: StatusbarWindow | undefined): UsageWindow | null => (w ? { pct: Math.round(w.used_percentage ?? 0), resetsAt: w.resets_at ?? null, status: null } : null);
 
-function fromStatusbarCache() {
+function fromStatusbarCache(): Usage | null {
   const dir = STATUSBAR_QUOTA_DIR();
   if (!existsSync(dir)) return null;
-  let best = null;
+  let best: StatusbarCache | null = null;
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
     try {
-      const d = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+      const d = JSON.parse(readFileSync(join(dir, f), 'utf8')) as StatusbarCache | null;
       if (d?.rate_limits && (!best || d.ts > best.ts)) best = d;
     } catch { /* being rewritten */ }
   }
-  if (!best) return null;
+  if (!best?.rate_limits) return null;
   return { fiveHour: fromStatusbar(best.rate_limits.five_hour), sevenDay: fromStatusbar(best.rate_limits.seven_day), at: best.ts * 1000, source: 'claude-statusbar' };
 }
 
 /** A window past its reset time starts over at 0%. */
-function settle(w, now) {
+function settle(w: UsageWindow | null, now: number): UsageWindow | null {
   if (!w) return null;
   return w.resetsAt && w.resetsAt * 1000 <= now ? { pct: 0, resetsAt: null, status: 'allowed' } : w;
 }
 
-export function readUsage({ now = Date.now() } = {}) {
-  const found = [fromSessionLogs(), fromStatusbarCache()].filter(Boolean).sort((a, b) => b.at - a.at);
+export function readUsage({ now = Date.now() }: { now?: number } = {}): Usage | null {
+  const found = [fromSessionLogs(), fromStatusbarCache()].filter((u): u is Usage => u !== null).sort((a, b) => b.at - a.at);
   const u = found[0];
   if (!u) return null;
   return { ...u, fiveHour: settle(u.fiveHour, now), sevenDay: settle(u.sevenDay, now) };
 }
 
 /** "green" < 70% ≤ "yellow" < 90% ≤ "red"; a rejected window is red whatever its %. */
-export function usageTone(w) {
+export function usageTone(w: UsageWindow | null): UsageTone | null {
   if (!w) return null;
   if (w.status && w.status !== 'allowed' && w.status !== 'allowed_warning') return 'red';
   return w.pct >= 90 ? 'red' : w.pct >= 70 ? 'yellow' : 'green';
 }
 
-function resetLabel(resetsAt, now) {
+function resetLabel(resetsAt: number | null, now: number): string {
   if (!resetsAt) return '';
   const ms = resetsAt * 1000 - now;
   if (ms <= 0) return '';
@@ -146,7 +172,7 @@ function resetLabel(resetsAt, now) {
   return h >= 24 ? `${Math.floor(h / 24)}d${h % 24}h` : h ? `${h}h${String(m).padStart(2, '0')}` : `${m}m`;
 }
 
-function ageLabel(at, now) {
+function ageLabel(at: number, now: number): string {
   const s = Math.max(0, Math.round((now - at) / 1000));
   return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
 }
@@ -155,15 +181,17 @@ function ageLabel(at, now) {
  * Parts for display: [{ label: '5h', text: '21% ↻3h40', tone }, …] plus an age note,
  * e.g. "as of 2m". Renderers color each part by tone.
  */
-export function usageParts(u, { now = Date.now() } = {}) {
+export interface UsagePart { label: string; text: string; tone: UsageTone | null }
+
+export function usageParts(u: Usage | null, { now = Date.now() }: { now?: number } = {}): { windows: UsagePart[]; age: string; source: Usage['source'] } | null {
   if (!u) return null;
-  const part = (label, w) => w && {
+  const part = (label: string, w: UsageWindow | null): UsagePart | null => w && {
     label,
     text: `${w.pct}%${w.resetsAt ? ` ↻${resetLabel(w.resetsAt, now)}` : ''}`,
     tone: usageTone(w),
   };
   return {
-    windows: [part('5h', u.fiveHour), part('7d', u.sevenDay)].filter(Boolean),
+    windows: [part('5h', u.fiveHour), part('7d', u.sevenDay)].filter((p): p is UsagePart => p !== null),
     age: `as of ${ageLabel(u.at, now)} ago`,
     source: u.source,
   };
@@ -176,9 +204,14 @@ export function usageParts(u, { now = Date.now() } = {}) {
  * { reason, resumesAt (ms, when the blocking window resets; null if unknown) }.
  * No usage data → go.
  */
-export function usageGate(gateCfg, { usage = readUsage(), now = Date.now(), override = readUsageOverride(now) } = {}) {
+export interface UsageGateConfig { enabled?: boolean; fiveHour?: number; sevenDay?: number }
+
+export function usageGate(
+  gateCfg: UsageGateConfig | null | undefined,
+  { usage = readUsage(), now = Date.now(), override = readUsageOverride(now) }: { usage?: Usage | null; now?: number; override?: UsageOverride | null } = {},
+): { reason: string; resumesAt: number | null } | null {
   if (!gateCfg?.enabled || !usage) return null;
-  const checks = [
+  const checks: [string, UsageWindow | null, number | undefined][] = [
     ['5h', usage.fiveHour, gateCfg.fiveHour],
     ['7d', usage.sevenDay, gateCfg.sevenDay],
   ];
@@ -186,7 +219,7 @@ export function usageGate(gateCfg, { usage = readUsage(), now = Date.now(), over
     if (!w) continue;
     const rejected = w.status && !['allowed', 'allowed_warning'].includes(w.status);
     // Forced past the threshold (override): only a window Claude itself rejects still holds.
-    if (rejected || (!override && Number.isFinite(max) && w.pct >= max)) {
+    if (rejected || (!override && max !== undefined && Number.isFinite(max) && w.pct >= max)) {
       const resumesAt = w.resetsAt ? w.resetsAt * 1000 : null;
       const until = resumesAt ? ` until ${new Date(resumesAt).toLocaleString('en-GB', { weekday: resumesAt - now > 86_400_000 ? 'short' : undefined, hour: '2-digit', minute: '2-digit', hour12: false })}` : '';
       return {

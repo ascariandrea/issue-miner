@@ -4,34 +4,56 @@ import { spawnSync } from 'node:child_process';
 import { STATE_DIR } from './config.js';
 import { writeJsonAtomic } from './fsutil.js';
 
+/**
+ * A running agent session that holds (or, offSlot, does not hold) a concurrency slot:
+ * state/active/<ID>.json. markActive writes it; the spawner adds the process (pid, logPath).
+ */
+export interface ActiveEntry {
+  identifier: string;
+  title?: string;
+  projectRel?: string;
+  agent?: string;
+  sessionId?: string | null;
+  windowId?: string | number | null;
+  tabIndex?: number | null;
+  offSlot?: true;
+  spawnedAt?: string;
+  pid?: number;
+  logPath?: string | null;
+  stage?: string;
+  [extra: string]: unknown;
+}
+
+type Errno = NodeJS.ErrnoException;
+
 const ACTIVE_DIR = resolve(STATE_DIR, 'active');
 
-function activePath(identifier) {
+function activePath(identifier: string): string {
   return resolve(ACTIVE_DIR, `${identifier}.json`);
 }
 
-function ensureDir() {
+function ensureDir(): void {
   if (!existsSync(ACTIVE_DIR)) mkdirSync(ACTIVE_DIR, { recursive: true });
 }
 
-export function listActive() {
+export function listActive(): ActiveEntry[] {
   ensureDir();
   return readdirSync(ACTIVE_DIR)
     .filter((f) => f.endsWith('.json'))
-    .map((f) => {
-      try { return JSON.parse(readFileSync(resolve(ACTIVE_DIR, f), 'utf8')); }
+    .map((f): ActiveEntry | null => {
+      try { return JSON.parse(readFileSync(resolve(ACTIVE_DIR, f), 'utf8')) as ActiveEntry; }
       catch { return null; }
     })
-    .filter(Boolean);
+    .filter((e): e is ActiveEntry => e !== null);
 }
 
 /** The issue's session when its process is still running (headless pid alive), else null. */
-export function liveSession(identifier) {
-  let entry = null;
-  try { entry = JSON.parse(readFileSync(activePath(identifier), 'utf8')); } catch { /* none */ }
+export function liveSession(identifier: string): ActiveEntry | null {
+  let entry: ActiveEntry | null = null;
+  try { entry = JSON.parse(readFileSync(activePath(identifier), 'utf8')) as ActiveEntry; } catch { /* none */ }
   if (entry?.pid) {
     try { process.kill(entry.pid, 0); return entry; }
-    catch (err) { if (err.code === 'EPERM') return entry; }
+    catch (err) { if ((err as Errno).code === 'EPERM') return entry; }
   }
   // A Paperclip waiter outlives its active entry (resumed or reattached under another pid, or
   // the entry cleared by an older session's exit): a second stage would start a duplicate run.
@@ -44,34 +66,34 @@ export function liveSession(identifier) {
  * entry, but it is not free: a launch then starts the stage that is just ending a second time.
  * on-exit leaves `active/<ID>.exiting` (not a .json: it holds no slot) for that while.
  */
-const exitingPath = (identifier) => resolve(ACTIVE_DIR, `${identifier}.exiting`);
-export function markExiting(identifier) {
+const exitingPath = (identifier: string): string => resolve(ACTIVE_DIR, `${identifier}.exiting`);
+export function markExiting(identifier: string): void {
   ensureDir();
   writeFileSync(exitingPath(identifier), JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
 }
 /** Removes this process's marker (not another on-exit's, should one have taken over). */
-export function clearExiting(identifier) {
+export function clearExiting(identifier: string): void {
   try {
     const m = JSON.parse(readFileSync(exitingPath(identifier), 'utf8'));
     if (m.pid === process.pid) unlinkSync(exitingPath(identifier));
   } catch { /* none */ }
 }
 /** The pid of another process still finishing the issue's last stage (on-exit), or null. */
-export function finishingElsewhere(identifier) {
-  let m;
-  try { m = JSON.parse(readFileSync(exitingPath(identifier), 'utf8')); } catch { return null; }
+export function finishingElsewhere(identifier: string): number | null {
+  let m: { pid?: number } | null;
+  try { m = JSON.parse(readFileSync(exitingPath(identifier), 'utf8')) as { pid?: number }; } catch { return null; }
   if (!m?.pid || ancestors().has(m.pid)) return null; // on-exit launching the next stage itself
-  try { process.kill(m.pid, 0); } catch (err) { if (err.code !== 'EPERM') { try { unlinkSync(exitingPath(identifier)); } catch { /* gone */ } return null; } }
+  try { process.kill(m.pid, 0); } catch (err) { if ((err as Errno).code !== 'EPERM') { try { unlinkSync(exitingPath(identifier)); } catch { /* gone */ } return null; } }
   return m.pid;
 }
 
 /** The pid of a live `issue-miner paperclip-stage <ID> --run …` process, or null. */
-export function paperclipWaiter(identifier) {
+export function paperclipWaiter(identifier: string): number | null {
   const res = spawnSync('pgrep', ['-f', `paperclip-stage ${identifier} --run `], { encoding: 'utf8' });
   const mine = ancestors();
   // Not this process or its parents (on-exit runs inside the stage's own wrapper), and only a
   // run of this state dir: another home (a pilot overlay, a test) may use the same identifier.
-  const ours = (pid) => {
+  const ours = (pid: number): boolean => {
     const cmd = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout ?? '';
     const run = cmd.match(new RegExp(`paperclip-stage ${identifier} --run (\\S+)`))?.[1];
     return Boolean(run) && existsSync(resolve(STATE_DIR, 'paperclip', `${identifier}-${run}.launch.json`));
@@ -80,7 +102,7 @@ export function paperclipWaiter(identifier) {
   return pids.find(ours) ?? null;
 }
 
-function ancestors() {
+function ancestors(): Set<number> {
   const seen = new Set([process.pid]);
   let pid = process.ppid;
   while (pid > 1 && !seen.has(pid)) {
@@ -92,11 +114,11 @@ function ancestors() {
 }
 
 /** Sessions that take a concurrency slot (short release checks do not: `offSlot`). */
-export function countActive() {
+export function countActive(): number {
   return listActive().filter((a) => !a.offSlot).length;
 }
 
-export function markActive(entry) {
+export function markActive(entry: ActiveEntry): void {
   ensureDir();
   writeFileSync(activePath(entry.identifier), JSON.stringify({
     identifier: entry.identifier,
@@ -111,16 +133,16 @@ export function markActive(entry) {
   }, null, 2));
 }
 
-export function updateActive(identifier, patch) {
+export function updateActive(identifier: string, patch: Partial<ActiveEntry>): void {
   ensureDir();
   const file = activePath(identifier);
   if (!existsSync(file)) return;
-  let current;
+  let current: ActiveEntry;
   try { current = JSON.parse(readFileSync(file, 'utf8')); } catch { return; }
   writeJsonAtomic(file, { ...current, ...patch });
 }
 
-export function clearActive(identifier) {
+export function clearActive(identifier: string): boolean {
   const file = resolve(ACTIVE_DIR, `${identifier}.json`);
   if (existsSync(file)) {
     unlinkSync(file);
@@ -129,7 +151,7 @@ export function clearActive(identifier) {
   return false;
 }
 
-export function clearAllActive() {
+export function clearAllActive(): void {
   ensureDir();
   for (const f of readdirSync(ACTIVE_DIR)) {
     if (f.endsWith('.json')) unlinkSync(resolve(ACTIVE_DIR, f));
@@ -137,20 +159,20 @@ export function clearAllActive() {
 }
 
 const PAUSE_DIR = resolve(STATE_DIR, 'paused');
-function ensurePauseDir() {
+function ensurePauseDir(): void {
   if (!existsSync(PAUSE_DIR)) mkdirSync(PAUSE_DIR, { recursive: true });
 }
 
-export function isPaused(identifier) {
+export function isPaused(identifier: string): boolean {
   return existsSync(resolve(PAUSE_DIR, `${identifier}.pause`));
 }
 
-export function setPaused(identifier) {
+export function setPaused(identifier: string): void {
   ensurePauseDir();
   writeFileSync(resolve(PAUSE_DIR, `${identifier}.pause`), new Date().toISOString());
 }
 
-export function clearPaused(identifier) {
+export function clearPaused(identifier: string): boolean {
   const file = resolve(PAUSE_DIR, `${identifier}.pause`);
   if (existsSync(file)) {
     unlinkSync(file);
@@ -159,7 +181,7 @@ export function clearPaused(identifier) {
   return false;
 }
 
-export function listPaused() {
+export function listPaused(): string[] {
   ensurePauseDir();
   return readdirSync(PAUSE_DIR)
     .filter((f) => f.endsWith('.pause'))
