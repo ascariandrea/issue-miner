@@ -302,6 +302,7 @@ export const ON_EXIT_HANDLERS: Partial<Record<State, ExitHandler>> = {
       next = 'opening-pr';
     } else if (fixRound >= cfg.maxFixRounds) {
       console.log(chalk.yellow(`[on-exit] review ${identifier}: cap reached (${fixRound}/${cfg.maxFixRounds}) — opening PR with known issues.`));
+      logEvent(identifier, 'info', `review round ${fixRound}: ${fixable.length} finding(s) left open, fix-round cap reached (${fixRound}/${cfg.maxFixRounds}) → opening the PR with them`);
       patch.reviewOpen = true;
       next = 'opening-pr';
     } else {
